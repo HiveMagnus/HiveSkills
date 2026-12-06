@@ -2,7 +2,7 @@
 
 HiveSkills is the Skills registry for agents: a digest-verified HTTPS archive API with immutable releases, release channels, assignments and audited distribution.
 
-It is one product in the [Hive:Magnus](https://github.com/ChefTaco/hive) suite, and it also runs on its own. The [Hive installer](https://github.com/ChefTaco/hive#readme) deploys tested combinations of the suite's products.
+It is one product in the [Hive:Magnus](https://github.com/HiveMagnus/Hive) suite, and it also runs on its own. The [Hive installer](https://github.com/HiveMagnus/Hive#readme) deploys tested combinations of the suite's products.
 
 This project was extracted from Hive with its migration history and client protocols intact. `provenance.json` records the source revision and original file hashes.
 
@@ -19,10 +19,10 @@ The registry is intentionally small and local-first. SQLite records skills, rele
 Since 1.3, HiveSkills ships only as a container image, `ghcr.io/cheftaco/hiveskills`, for
 `linux/amd64` and `linux/arm64`. Each release is tagged with its exact version (for example
 `1.13.1`; there is no `latest` tag), and its
-[GitHub release](https://github.com/ChefTaco/HiveSkills/releases) records the image digest.
+[GitHub release](https://github.com/HiveMagnus/HiveSkills/releases) records the image digest.
 
 **With the Hive suite.** HiveSkills is normally installed by `hive.sh`, the
-[Hive suite controller](https://github.com/ChefTaco/hive#install-the-suite), in both the
+[Hive suite controller](https://github.com/HiveMagnus/Hive#install-the-suite), in both the
 `core` and `full` profiles. The controller pins the image by digest from a signed release
 manifest and writes its configuration, secrets and TLS. In the suite, administrators sign in
 through Oathweave from HiveXUI ([direct browser authorization](docs/OATHWEAVE.md)). The signed suite release manifest names the HiveSkills image the
@@ -32,9 +32,9 @@ suite pins; this README does not repeat it, so it cannot go stale.
 `@hivemagnus/hive-skills` (the name this source still uses), the `@hivemagnus/hive` launcher's
 `--services skills` option and the image `ghcr.io/cheftaco/hive-skills` are the legacy 1.x line
 from the Hive repository: `npm install` and `npx` resolve `@hivemagnus/hive-skills` to 1.2.2, not
-to this release. The [Hive README](https://github.com/ChefTaco/hive#the-retired-npm-packages)
+to this release. The [Hive README](https://github.com/HiveMagnus/Hive#the-retired-npm-packages)
 describes that line, and its
-[npm migration runbook](https://github.com/ChefTaco/hive/blob/v1.2.2/docs/npm-deployments.md#optional-skills-registry)
+[npm migration runbook](https://github.com/HiveMagnus/Hive/blob/v1.2.2/docs/npm-deployments.md#optional-skills-registry)
 covers existing systemd installations of it.
 
 **On its own.** The registry always serves HTTPS, so mount a certificate and key that cover
@@ -529,14 +529,14 @@ with a build provenance attestation, and records the digest in a GitHub release.
 ## Managed upgrades
 
 A Hive suite installation upgrades HiveSkills with the suite controller (`./hive.sh upgrade`; see
-the [Hive README](https://github.com/ChefTaco/hive#upgrading)). The rest of this paragraph is for
+the [Hive README](https://github.com/HiveMagnus/Hive#upgrading)). The rest of this paragraph is for
 installations enrolled with the retired npm `hive` launcher: use `hive upgrade --dry-run`, then
 `hive upgrade` for the enrolled release bundle. This server's
 `upgrade` and `rollback` commands delegate to the same owner-run launcher. `migrate --plan --json`
 is read-only; migration requires a verified backup. Set `HIVE_AUTO_MIGRATE=true` explicitly for
 startup migrations outside a managed install. Slow or one-way automatic migrations are refused.
 `check --json` reports configuration without initializing state. No upgrade rotates signing keys
-or reseeds existing accounts. See [UPGRADING.md](https://github.com/ChefTaco/hive/blob/v1.2.2/UPGRADING.md)
+or reseeds existing accounts. See [UPGRADING.md](https://github.com/HiveMagnus/Hive/blob/v1.2.2/UPGRADING.md)
 for adoption, compatibility, recovery, update notices and container controls.
 
 Container probes use a loopback `HIVE_HEALTH_URL`. Override its port/protocol for
