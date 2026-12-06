@@ -100,7 +100,7 @@ export function skillsRelease(root = packageRoot): Release {
     wireCompatibility: { skills: '^1.0.0' },
     dataCompatibility: { skills: SKILLS_DATA_COMPATIBILITY },
     summary: 'HiveSkills storage format',
-    notesUrl: 'https://github.com/ChefTaco/HiveSkills/releases',
+    notesUrl: 'https://github.com/HiveMagnus/HiveSkills/releases',
     breaking: false,
   };
 }

@@ -52,13 +52,13 @@
     "registry",
     "self-hosted"
   ],
-  "homepage": "https://github.com/ChefTaco/HiveSkills#readme",
+  "homepage": "https://github.com/HiveMagnus/HiveSkills#readme",
   "bugs": {
-    "url": "https://github.com/ChefTaco/HiveSkills/issues"
+    "url": "https://github.com/HiveMagnus/HiveSkills/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ChefTaco/HiveSkills.git"
+    "url": "git+https://github.com/HiveMagnus/HiveSkills.git"
   },
   "publishConfig": {
     "access": "public"
