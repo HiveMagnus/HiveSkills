@@ -22,7 +22,8 @@ import { config } from './config.js';
 import { persistArchive, assertSkillId, removeArchive } from './archive.js';
 import { createAdminAuthenticator, createSession, readAuth, removeSession, sessionCookie, validUsername } from './auth.js';
 import { store, deploymentJournal, ReleaseRefusedError, RevocationSequenceError } from './db.js';
-import { requireMagnusExecutor, executeMagnusJob, journalStatus, magnusExecutorConfiguration } from './magnus-deployment.js';
+import { requireMagnusExecutor, executeMagnusJob, journalStatus, magnusExecutorEnabled } from './magnus-deployment.js';
+import { DEPLOYMENT_EXECUTE_PERMISSION, PULL_REGISTRY_ID_PATTERN, executorMode, pullLeaseMs, pullRegistryId } from './executor-mode.js';
 import { type Publication } from './deployment-journal.js';
 import { z } from 'zod';
 import { hiveXuiStubResponse } from './hivexui-stub.js';
@@ -94,7 +95,7 @@ const requireAuth = (admin = false): MiddlewareHandler<{ Variables: Variables }>
     // Browser deployment writes need the Magnus job adapter, and an approval needs a sign-in from
     // the last five minutes (with up to 30 seconds of clock skew into the future).
     if (c.req.method !== 'GET' && c.req.path.startsWith('/admin/deployments')) {
-      if (!magnusExecutorConfiguration()) {
+      if (!magnusExecutorEnabled()) {
         throw new HiveError('deployment_adapter_unavailable', 'Skill execution requires the Magnus job adapter', { status: 503 });
       }
       if (c.req.path.endsWith('/approve')) {
@@ -749,7 +750,7 @@ app.post('/admin/targets/:target/enroll', requireAuth(true), async (c) => {
 });
 
 app.get('/admin/deployments/capabilities', requireAuth(true), (c) => {
-  const enabled = Boolean(magnusExecutorConfiguration());
+  const enabled = magnusExecutorEnabled();
   return c.json({
     enabled,
     executor: 'magnus',
@@ -764,9 +765,9 @@ app.post('/admin/deployments/:target', requireAuth(true), (c) => {
   const target = store.getTarget(c.req.param('target'));
   if (!target) throw new HTTPException(404, { message: 'Deployment target not found or disabled' });
   const actor = c.get('auth').username;
-  // Suite deployments always use the owned, approved Magnus operation. The
-  // standalone native console retains its historical recovery route when unset.
-  if (process.env.HIVE_SKILLS_MAGNUS_EXECUTOR_JSON) {
+  // Suite deployments always use the owned, approved Magnus operation (pushed, or pulled by Magnus).
+  // The standalone native console retains its historical recovery route when neither is set.
+  if (magnusExecutorEnabled()) {
     requireMagnusExecutor();
     const policy = store.targetPolicy(target.name);
     if (!policy) throw new HTTPException(409, { message: 'Enroll the native target before preparing its deployment' });
@@ -815,10 +816,16 @@ app.post('/admin/deployments/jobs/:id/approve', requireAuth(true), async (c) => 
   return c.json(job, 202);
 });
 
-// Ask Magnus for the outcome of a dispatch whose result is uncertain, without replaying it.
+// Ask Magnus for the outcome of a dispatch whose result is uncertain, without replaying it. In pull
+// mode the job is offered to Magnus for reconciliation on its next pull instead (202).
 app.post('/admin/deployments/jobs/:id/reconcile', requireAuth(true), async (c) => {
   requireMagnusExecutor();
   const id = c.req.param('id');
+  if (executorMode() === 'pull') {
+    const job = deploymentJournal.requestReconcile(id);
+    store.audit(c.get('auth').username, 'deployment.reconcile_requested', String(job.target), { id });
+    return c.json(job, 202);
+  }
   const job = deploymentJournal.get(id);
   if (!['running', 'unknown'].includes(String(job.status))) {
     throw new HTTPException(409, { message: 'Only an existing uncertain dispatch can be reconciled' });
@@ -827,6 +834,86 @@ app.post('/admin/deployments/jobs/:id/reconcile', requireAuth(true), async (c) =
   deploymentJournal.outcome(id, journalStatus(reply.status), reply.result, reply.jobId);
   store.audit(c.get('auth').username, 'deployment.reconciled', String(job.target), { id, status: reply.status });
   return c.json(deploymentJournal.get(id));
+});
+
+// Pull mode (HIVE_SKILLS_EXECUTOR_MODE=pull): Magnus fetches approved work and reports back, so this
+// registry never calls Magnus. Only an Oathweave service token for this registry's audience that
+// holds hiveskills:deployments:execute is accepted. In push mode these routes answer 409.
+const requireDeploymentExecutor: MiddlewareHandler<{ Variables: Variables }> = async (c, next): Promise<void> => {
+  if (executorMode() !== 'pull') throw new HiveError('executor_mode_push', 'This registry pushes deployments to Magnus (HIVE_SKILLS_EXECUTOR_MODE=push)', { status: 409 });
+  const authorization = c.req.header('authorization');
+  if (!verifyIdentity || !authorization?.startsWith('Bearer ')) throw new HTTPException(401, { message: 'An Oathweave service token is required' });
+  let service;
+  try { service = await verifyIdentity.verifyService(authorization.slice(7)); } catch (error) {
+    if (error instanceof OathweaveError && error.reason === 'wrong_principal_kind') throw new HTTPException(403, { message: 'An Oathweave service token is required' });
+    throw new HTTPException(401, { message: 'Invalid identity token' });
+  }
+  if (!service.permissions.includes(DEPLOYMENT_EXECUTE_PERMISSION)) throw new HTTPException(403, { message: 'Permission required' });
+  c.set('auth', { username: `service:${service.clientId}`, isAdmin: false });
+  c.header('Cache-Control', 'no-store');
+  await next();
+};
+
+const PulledResultBody = z.object({
+  leaseId: z.uuid(),
+  jobId: z.string().min(1).max(200),
+  status: z.enum(['running', 'completed', 'failed', 'unknown', 'not_admitted']),
+  result: z.string().min(1).max(500),
+}).strict();
+
+const targetSlug = z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/);
+const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/);
+/** The readiness Magnus serves at GET /api/v1/hiveskills/targets/:target in push mode. */
+const TargetPostureBody = z.object({
+  registryId: z.string().regex(PULL_REGISTRY_ID_PATTERN),
+  target: targetSlug,
+  nodeId: z.string().min(1).max(128),
+  agentTarget: targetSlug,
+  ready: z.boolean(),
+  reason: z.string().min(1).max(500),
+  configurationSha256: sha256Hex.optional(),
+  clientSha256: sha256Hex.nullable().optional(),
+  observedAt: z.iso.datetime(),
+}).strict();
+
+// Lease the next approved deployment (kind dispatch) or uncertain one (kind reconcile), or 204.
+app.get('/v1/deployments/pending', requireDeploymentExecutor, (c) => {
+  const offer = deploymentJournal.leasePending(pullLeaseMs());
+  if (!offer) return c.body(null, 204);
+  store.audit(c.get('auth').username, 'deployment.leased', offer.target, { id: offer.id, kind: offer.kind, attempt: offer.attempt, leaseExpiresAt: offer.leaseExpiresAt });
+  return c.json(offer);
+});
+
+// Magnus's outcome for a lease it holds; a repeat of the same report is answered again unchanged.
+app.post('/v1/deployments/:id/result', requireDeploymentExecutor, async (c) => {
+  const parsed = PulledResultBody.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw new HTTPException(400, { message: 'Lease, Magnus job id, status and result are required' });
+  const id = c.req.param('id');
+  const { job, repeated } = deploymentJournal.recordPulledResult(id, parsed.data);
+  if (!repeated) {
+    store.audit(c.get('auth').username, 'deployment.reported', String(job.target), { id, status: parsed.data.status, magnusJobId: parsed.data.jobId });
+  }
+  return c.json(job);
+});
+
+// The readiness Magnus observed for one target, kept for operators (GET /admin/targets/:target/posture).
+app.put('/v1/targets/:target/posture', requireDeploymentExecutor, async (c) => {
+  const target = c.req.param('target');
+  if (!store.getTarget(target)) throw new HTTPException(404, { message: 'Target not found' });
+  const parsed = TargetPostureBody.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success || parsed.data.target !== target) throw new HTTPException(400, { message: 'A posture for exactly this target is required' });
+  if (parsed.data.registryId !== pullRegistryId(process.env)) throw new HTTPException(409, { message: 'The posture names another registry' });
+  const posture = deploymentJournal.recordPosture(target, parsed.data, c.get('auth').username);
+  return c.json(posture);
+});
+
+app.get('/admin/targets/:target/posture', requireAuth(true), (c) => {
+  const target = c.req.param('target');
+  if (!store.getTarget(target)) throw new HTTPException(404, { message: 'Target not found' });
+  const posture = deploymentJournal.posture(target);
+  if (!posture) throw new HTTPException(404, { message: 'Magnus has not reported this target yet' });
+  c.header('Cache-Control', 'no-store');
+  return c.json(posture);
 });
 
 // Revocation lists and the transparency log are read by enrolled targets (`?target=` with the target's

@@ -221,3 +221,17 @@ test('revoked identity sessions cannot use registry APIs', async () => {
     401,
   );
 });
+
+test('OATHWEAVE_AUDIENCE accepts only hiveskills or hiveskills@<serverId>', async () => {
+  const { oathweaveAudience, audienceServerId } = await import('./identity.js');
+  assert.equal(oathweaveAudience(undefined), 'hiveskills');
+  assert.equal(oathweaveAudience('  '), 'hiveskills');
+  assert.equal(oathweaveAudience('hiveskills@lab-agents-1'), 'hiveskills@lab-agents-1');
+  assert.equal(oathweaveAudience(`hiveskills@${'a'.repeat(48)}`), `hiveskills@${'a'.repeat(48)}`);
+  assert.equal(audienceServerId('hiveskills@lab-agents-1'), 'lab-agents-1');
+  assert.equal(audienceServerId('hiveskills'), undefined);
+  // Another product's audience would make HiveSkills accept that product's tokens.
+  for (const raw of ['hivemem', 'emberpath', 'oathweave', 'hive-registry', 'magnus', 'hivemem@lab-1', 'emberpath@lab-agents-1', 'hiveskills-x', 'xhiveskills',
+    'hiveskills hivemem', 'hiveskills,hivemem', 'HiveSkills', 'https://skills.example.com', 'hiveskills@', 'hiveskills@a--b', 'hiveskills@srv-', 'hiveskills@1srv', 'hiveskills@a@b', `hiveskills@${'a'.repeat(49)}`])
+    assert.throws(() => oathweaveAudience(raw), /OATHWEAVE_AUDIENCE must be hiveskills or hiveskills@<serverId>/, raw);
+});

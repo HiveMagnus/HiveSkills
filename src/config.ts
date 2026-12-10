@@ -7,6 +7,8 @@ import { parseHiveXuiUrl } from './hivexui-stub.js';
 import { parseTrustedProxies } from './login-throttle.js';
 import { parsePublisherKeys } from '../scripts/archive-utils.mjs';
 import { parseRolloutPolicyEnv } from './rollout-policy.js';
+import { checkExecutorSettings, parseExecutorMode } from './executor-mode.js';
+import { oathweaveAudience } from './identity.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -61,6 +63,10 @@ export function parseRequireEnrolledTarget(value: string | undefined): boolean {
   return raw === 'true';
 }
 
+// Suite v4 settings; unset, both keep today's behaviour. A bad value stops the start.
+oathweaveAudience(process.env.OATHWEAVE_AUDIENCE);
+checkExecutorSettings(process.env);
+
 const adminUsers = new Set((process.env.HIVE_SKILLS_ADMIN_USERS ?? '').split(',').map((value) => value.trim()).filter(Boolean));
 if (adminUsers.size === 0) console.warn('HIVE_SKILLS_ADMIN_USERS is empty; no account can administer the registry.');
 
@@ -98,6 +104,8 @@ export const config = {
   requireEnrolledTarget: parseRequireEnrolledTarget(process.env.HIVE_SKILLS_REQUIRE_ENROLLED_TARGET),
   /** Opt-in canary promotion and rollback (src/rollout.ts). */
   rollout: parseRolloutPolicyEnv(process.env),
+  /** push (default): the worker calls Magnus. pull: Magnus leases work from this registry. */
+  executorMode: parseExecutorMode(process.env.HIVE_SKILLS_EXECUTOR_MODE),
 } as const;
 
 export const requireProductionSecrets = (): void => {

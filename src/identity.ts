@@ -5,7 +5,34 @@ import {
   type OathweaveVerifierOptions,
 } from '@hivemagnus/hive-common/oathweave';
 
+/** HiveSkills' resource audience when the `OATHWEAVE_AUDIENCE` setting is unset. */
 export const OATHWEAVE_AUDIENCE = 'hiveskills';
+
+/**
+ * HiveSkills' own audience: `hiveskills`, or `hiveskills@<serverId>` on a suite v4 Agent server. The
+ * server ID follows HiveCommon's link-kit rule (lowercase letters, digits and single dashes, at most
+ * 48 characters, starting with a letter, not ending in a dash). Another product's name is refused,
+ * so a typo cannot make HiveSkills accept tokens issued for another product.
+ */
+const OATHWEAVE_AUDIENCE_PATTERN = /^hiveskills(?:@((?!.*--)[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?))?$/;
+
+/**
+ * `OATHWEAVE_AUDIENCE`: the one audience accepted on Oathweave user and service tokens. Unset (or
+ * blank) keeps `hiveskills`; a suite v4 Agent server sets `hiveskills@<serverId>`. Anything else
+ * (another product, several audiences, spaces, a URL) stops the start.
+ */
+export function oathweaveAudience(raw: string | undefined): string {
+  if (raw === undefined || raw.trim() === '') return OATHWEAVE_AUDIENCE;
+  const value = raw.trim();
+  if (!OATHWEAVE_AUDIENCE_PATTERN.test(value))
+    throw new Error('OATHWEAVE_AUDIENCE must be hiveskills or hiveskills@<serverId>');
+  return value;
+}
+
+/** The server ID of a per-server audience (`hiveskills@<serverId>`), or undefined for `hiveskills`. */
+export function audienceServerId(audience: string): string | undefined {
+  return OATHWEAVE_AUDIENCE_PATTERN.exec(audience)?.[1];
+}
 
 export interface OathweaveOptions {
   issuer: string;
@@ -105,7 +132,7 @@ export function configuredOathweaveVerifier() {
       issuer: process.env.OATHWEAVE_ISSUER,
       jwksUrl: process.env.OATHWEAVE_JWKS_URL,
       userinfoUrl: process.env.OATHWEAVE_USERINFO_URL,
-      audience: OATHWEAVE_AUDIENCE,
+      audience: oathweaveAudience(process.env.OATHWEAVE_AUDIENCE),
       nativeIssuers: nativeIssuersFromEnv(process.env.OATHWEAVE_NATIVE_ISSUERS),
     });
   }

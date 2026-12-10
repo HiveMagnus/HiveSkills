@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+- Adds `OATHWEAVE_AUDIENCE`, the one audience accepted on Oathweave user and service tokens
+  (default `hiveskills`, unchanged). A suite v4 Agent server sets `hiveskills@<serverId>`; any
+  other value (another product's audience included) stops the start.
+- Adds `HIVE_SKILLS_EXECUTOR_MODE` (`push`, the default and today's behaviour, or `pull`) and
+  `HIVE_SKILLS_PULL_LEASE_SECONDS` (default `180`). In pull mode HiveSkills makes no call to Magnus:
+  Magnus leases approved and uncertain deployments from `GET /v1/deployments/pending`, reports to
+  `POST /v1/deployments/{id}/result` and `PUT /v1/targets/{target}/posture`, with an Oathweave
+  service token holding `hiveskills:deployments:execute`. Operators read reported readiness at
+  `GET /admin/targets/{target}/posture`. Pull mode requires a per-server audience and offers only
+  enabled targets. Posture reports must name the registry ID (`HIVE_SKILLS_REGISTRY_ID`, default
+  the server ID from the audience). The lease setting is read only in pull mode.
+- Migration `managed-format-7` adds two side tables (pull-mode leases and reported readiness). Job
+  rows are unchanged; push mode and older binaries ignore the tables.
 - Rebuilds the suite container images with Node.js 26.15.0.
 
 ## [1.13.1] - 2026-12-04

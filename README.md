@@ -604,6 +604,45 @@ Rehearsal mode (`HIVE_REHEARSAL=true`) disables both workers and preserves pendi
 backed-up `hive-skills migrate` before starting the new schema on existing state.
 
 
+### Pull mode: Magnus fetches deployments
+
+`HIVE_SKILLS_EXECUTOR_MODE` (default `push`) says who moves an approved deployment to Magnus.
+`push` is everything above. A suite v4 Agent server sets `pull`: it may not call Magnus, so
+Magnus fetches the work instead and HiveSkills makes no outbound call at all. Preview and one-use
+approval are unchanged; what happens after approval moves to three service routes:
+
+| Route | What Magnus does |
+|---|---|
+| `GET /v1/deployments/pending` | Leases the oldest approved deployment (`kind: "dispatch"`) or uncertain one (`kind: "reconcile"`); `204` when there is none. |
+| `POST /v1/deployments/{id}/result` | Reports the outcome for the lease it holds: `{ "leaseId", "jobId", "status", "result" }`. |
+| `PUT /v1/targets/{target}/posture` | Reports a target's readiness (the answer Magnus gives at `GET /api/v1/hiveskills/targets/{target}` in push mode). Operators read it at `GET /admin/targets/{target}/posture`. |
+
+Each needs an Oathweave service token for this registry's audience (`OATHWEAVE_AUDIENCE`) with the
+permission `hiveskills:deployments:execute`; in push mode they answer `409 executor_mode_push`.
+Pull mode needs the `OATHWEAVE_*` settings, including `OATHWEAVE_AUDIENCE=hiveskills@<serverId>`.
+The registry ID defaults to that server ID and can be set with `HIVE_SKILLS_REGISTRY_ID`. Pull mode refuses
+`HIVE_SKILLS_MAGNUS_EXECUTOR_JSON`, and turns the legacy SSH worker off. A posture report that
+names another registry is refused (`409`).
+
+Exactly-once is kept the same way as in push mode: the HiveSkills job ID is Magnus's key, Magnus
+admits a job ID at most once and answers a repeat with the outcome it already has, and a job whose
+outcome is uncertain is reconciled, never replayed.
+
+- A lease lasts `HIVE_SKILLS_PULL_LEASE_SECONDS` (default `180`, `30`-`900`; read only in pull mode). A dispatch lease
+  that runs out without a report puts its job back in the queue while the approval still holds;
+  after that the job becomes `unknown` and is offered for reconciliation, because Magnus may have
+  admitted it. An approval that runs out before the job was ever offered fails it, as in push mode.
+- Only enabled targets are offered. A target disabled after approval fails a job that was never
+  offered (`Target disabled before dispatch`, as the push worker does); a job offered before is
+  reconciled instead.
+- `completed`, `failed` and `not_admitted` settle the job. `running` leaves it `unknown` and
+  offers it for reconciliation again after 15 seconds. `unknown` waits for an operator:
+  `POST /admin/deployments/jobs/{id}/reconcile` then offers it to Magnus on its next pull (`202`)
+  instead of calling Magnus.
+- A report is accepted only for the lease Magnus currently holds. The same report repeated for
+  the same lease (an answer lost on the way back) is answered again without change; anything else
+  is `409`.
+
 To prepare a native client artifact for a tested Hive release, run:
 
 ```bash

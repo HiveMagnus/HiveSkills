@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { config } from './config.js';
 import { store } from './db.js';
 import { maintenanceActive } from './release/runtime.js';
+import { executorMode } from './executor-mode.js';
 
 /** Record a legacy job's outcome and audit it, so the audit export shows how a queued job ended. */
 function recordOutcome(job: { id: string; target: string }, ok: boolean, code: string): void {
@@ -13,6 +14,8 @@ function recordOutcome(job: { id: string; target: string }, ok: boolean, code: s
 export function startDeploymentWorker(): () => Promise<void> {
   // Rehearsals must preserve queued/running outcomes as well as prevent dispatch.
   if (process.env.HIVE_SKILLS_MAGNUS_EXECUTOR_JSON) return async () => {};
+  // Pull mode: Magnus executes approved deployments, so legacy SSH execution stays off as well.
+  if (executorMode() === 'pull') return async () => {};
   if (process.env.HIVE_REHEARSAL === 'true' || process.env.HIVE_SKILLS_DEPLOYMENT_WORKER_ENABLED === 'false') return async () => {};
   let busy = false;
   let active = Promise.resolve();
