@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Rebuilds the suite container images with Node.js 26.15.0.
+
 ## [1.13.1] - 2026-12-04
 
 - Reclaim unreferenced managed archives after deleting a skill, including historical deletions. Cleanup retries in bounded batches and preserves signed transparency records.
