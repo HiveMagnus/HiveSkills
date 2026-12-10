@@ -148,8 +148,20 @@ export class DeploymentJournal {
           this.db.prepare("UPDATE deployment_jobs SET status='failed',result='Approval expired before dispatch',updated_at=? WHERE id=?").run(now, row.id);
         }
       }
+      // A target disabled after approval: a job never offered fails, as the push worker fails it; one
+      // offered before may have been admitted, so it is reconciled. Reconciliation only observes, so
+      // it is still offered for a disabled target.
+      const disabled = this.db.prepare("SELECT j.id,COALESCE(l.attempts,0) AS attempts FROM deployment_jobs j JOIN deployment_authorizations a ON a.job_id=j.id LEFT JOIN deployment_leases l ON l.job_id=j.id WHERE j.status='queued' AND a.approved_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM deployment_targets t WHERE t.name=j.target AND t.enabled=1)").all() as Array<{ id: string; attempts: number }>;
+      for (const row of disabled) {
+        if (row.attempts > 0) {
+          this.db.prepare("UPDATE deployment_jobs SET status='unknown',result='Target disabled after an earlier offer; reconcile the original Magnus job without replay',updated_at=? WHERE id=?").run(now, row.id);
+          this.db.prepare('UPDATE deployment_leases SET reconcile_after=?,updated_at=? WHERE job_id=?').run(now, now, row.id);
+        } else {
+          this.db.prepare("UPDATE deployment_jobs SET status='failed',result='Target disabled before dispatch',updated_at=? WHERE id=?").run(now, row.id);
+        }
+      }
       const next = this.db.prepare(`SELECT id,kind FROM (
-          SELECT j.id,'dispatch' AS kind,j.created_at FROM deployment_jobs j JOIN deployment_authorizations a ON a.job_id=j.id WHERE j.status='queued' AND a.approved_at IS NOT NULL
+          SELECT j.id,'dispatch' AS kind,j.created_at FROM deployment_jobs j JOIN deployment_authorizations a ON a.job_id=j.id JOIN deployment_targets t ON t.name=j.target AND t.enabled=1 WHERE j.status='queued' AND a.approved_at IS NOT NULL
           UNION ALL
           SELECT j.id,'reconcile' AS kind,j.created_at FROM deployment_jobs j JOIN deployment_authorizations a ON a.job_id=j.id JOIN deployment_leases l ON l.job_id=j.id
             WHERE j.status='unknown' AND l.lease_id IS NULL AND l.reconcile_after IS NOT NULL AND l.reconcile_after<=?

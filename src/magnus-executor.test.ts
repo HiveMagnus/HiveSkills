@@ -205,10 +205,20 @@ test('the executor mode defaults to push and pull accepts only Oathweave-authent
   // Push mode is unchanged: the executor JSON and missing Oathweave settings are both fine.
   modes.checkExecutorSettings({ HIVE_SKILLS_MAGNUS_EXECUTOR_JSON: '{}' });
   modes.checkExecutorSettings({});
-  modes.checkExecutorSettings({ HIVE_SKILLS_EXECUTOR_MODE: 'pull', ...oathweaveEnv });
-  assert.throws(() => modes.checkExecutorSettings({ HIVE_SKILLS_EXECUTOR_MODE: 'pull', ...oathweaveEnv, HIVE_SKILLS_MAGNUS_EXECUTOR_JSON: '{"url":"https://magnus.example.com"}' }), /must be unset/);
+  const pull = { HIVE_SKILLS_EXECUTOR_MODE: 'pull', ...oathweaveEnv, OATHWEAVE_AUDIENCE: 'hiveskills@lab-1' };
+  modes.checkExecutorSettings(pull);
+  assert.throws(() => modes.checkExecutorSettings({ ...pull, HIVE_SKILLS_MAGNUS_EXECUTOR_JSON: '{"url":"https://magnus.example.com"}' }), /must be unset/);
   assert.throws(() => modes.checkExecutorSettings({ HIVE_SKILLS_EXECUTOR_MODE: 'pull' }), /OATHWEAVE_ISSUER/);
-  assert.throws(() => modes.checkExecutorSettings({ HIVE_SKILLS_PULL_LEASE_SECONDS: '5' }), /HIVE_SKILLS_PULL_LEASE_SECONDS/);
+  // The lease is a pull-mode setting: a bad value stops only a pull-mode start.
+  modes.checkExecutorSettings({ HIVE_SKILLS_PULL_LEASE_SECONDS: '5' });
+  modes.checkExecutorSettings({ HIVE_SKILLS_EXECUTOR_MODE: 'push', HIVE_SKILLS_PULL_LEASE_SECONDS: 'soon' });
+  assert.throws(() => modes.checkExecutorSettings({ ...pull, HIVE_SKILLS_PULL_LEASE_SECONDS: '5' }), /HIVE_SKILLS_PULL_LEASE_SECONDS/);
+  // Pull mode needs the registry ID Magnus's reports must name: the audience's server ID, or explicit.
+  assert.equal(modes.pullRegistryId(pull), 'lab-1');
+  assert.equal(modes.pullRegistryId({ ...pull, HIVE_SKILLS_REGISTRY_ID: 'skills-registry' }), 'skills-registry');
+  modes.checkExecutorSettings({ HIVE_SKILLS_EXECUTOR_MODE: 'pull', ...oathweaveEnv, HIVE_SKILLS_REGISTRY_ID: 'skills-registry' });
+  assert.throws(() => modes.checkExecutorSettings({ HIVE_SKILLS_EXECUTOR_MODE: 'pull', ...oathweaveEnv }), /registry's ID/);
+  assert.throws(() => modes.pullRegistryId({ ...pull, HIVE_SKILLS_REGISTRY_ID: 'Bad_ID' }), /HIVE_SKILLS_REGISTRY_ID/);
 });
 
 test('pull mode enables Magnus deployments without the executor adapter; push mode still needs it', () => {

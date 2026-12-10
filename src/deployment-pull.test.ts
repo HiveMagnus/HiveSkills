@@ -155,12 +155,25 @@ test('pull mode: Magnus reports target readiness and operators read it', async (
   assert.equal((await put('agent-1', { ...posture, target: 'agent-2' })).status, 400);
   assert.equal((await put('agent-1', { ...posture, secret: 'x' })).status, 400);
   assert.equal((await put('agent-9', { ...posture, target: 'agent-9' })).status, 404);
+  const otherRegistry = await put('agent-1', { ...posture, registryId: 'lab-agents-2' });
+  assert.equal(otherRegistry.status, 409, 'a report for another registry is refused');
+  assert.equal((await call('/admin/targets/agent-1/posture', { headers: { cookie: admin } })).status, 404, 'and not stored');
   const stored = await put('agent-1', posture);
   assert.equal(stored.status, 200);
   const read = await call('/admin/targets/agent-1/posture', { headers: { cookie: admin } });
   assert.equal(read.status, 200);
   assert.deepEqual({ ...read.body, receivedAt: undefined }, { ...posture, receivedAt: undefined });
   assert.equal((await call('/admin/targets/agent-1/posture', { headers: magnus })).status, 401, 'Magnus cannot use the operator read');
+});
+
+test('pull mode: a target disabled after approval is not offered and its job fails as in push mode', async () => {
+  const id = await approvedJob();
+  const disable = await call('/admin/targets/agent-1', { method: 'PUT', headers: { cookie: admin }, body: { host: 'agent-host.test', username: 'deploy', enabled: false } });
+  assert.equal(disable.status, 200, JSON.stringify(disable.body));
+  assert.equal((await call('/v1/deployments/pending', { headers: await bearer() })).status, 204);
+  const job = deploymentJournal.get(id);
+  assert.equal(job.status, 'failed');
+  assert.equal(job.result, 'Target disabled before dispatch');
 });
 
 test('pull mode makes no outbound call', () => {

@@ -24,7 +24,7 @@ test('an approval expiring in the outbox cannot dispatch and legacy running stat
 
 // Pull mode (HIVE_SKILLS_EXECUTOR_MODE=pull): Magnus leases work instead of the worker pushing it.
 const LEASE_MS = 60_000;
-function pullFixture(){const db=new DatabaseSync(':memory:');initializeSchema(db);let now=Date.now();return {db,journal:new DeploymentJournal(db,()=>now),tick:(ms:number)=>{now+=ms}}}
+function pullFixture(){const db=new DatabaseSync(':memory:');initializeSchema(db);for(const name of ['fixture-target','target-a','target-b'])db.prepare('INSERT INTO deployment_targets VALUES (?,?,?,1)').run(name,'host.test','deploy');let now=Date.now();return {db,journal:new DeploymentJournal(db,()=>now),tick:(ms:number)=>{now+=ms}}}
 function approved(f:ReturnType<typeof pullFixture>,target='fixture-target'){const job=f.journal.preview(target,'admin',manifest);f.journal.approve(String(job.id),'admin',String(job.publication_sha256));return String(job.id)}
 const report=(leaseId:string,status:'running'|'completed'|'failed'|'unknown'|'not_admitted',result='fixture outcome')=>({leaseId,jobId:'magnus-fixture',status,result});
 test('pull: an approved job is leased once for dispatch, settled once, and a lost answer can be repeated',()=>{const f=pullFixture();try{
@@ -95,9 +95,19 @@ test('pull: a job left running by push mode is reconciled on request, not replay
  const offer=f.journal.leasePending(LEASE_MS)!;assert.equal(offer.kind,'reconcile');assert.equal(offer.attempt,1);
 }finally{f.db.close()}});
 test('pull: the target readiness Magnus reports replaces the earlier one',()=>{const f=pullFixture();try{
- f.db.prepare("INSERT INTO deployment_targets VALUES ('fixture-target','host.test','deploy',1)").run();
  assert.equal(f.journal.posture('fixture-target'),undefined);
  f.journal.recordPosture('fixture-target',{ready:false,reason:'unavailable'},'service:magnus');
  f.tick(1000);const latest=f.journal.recordPosture('fixture-target',{ready:true,reason:'ready'},'service:magnus');
  assert.deepEqual(f.journal.posture('fixture-target'),latest);assert.equal(latest.ready,true);
+}finally{f.db.close()}});
+test('pull: a target disabled after approval is not offered: a job never offered fails as in push mode, one offered before is reconciled',()=>{const f=pullFixture();try{
+ const disable=(name:string,enabled=0)=>f.db.prepare('UPDATE deployment_targets SET enabled=? WHERE name=?').run(enabled,name);
+ const never=approved(f,'target-a');disable('target-a');
+ assert.equal(f.journal.leasePending(LEASE_MS),undefined);
+ assert.equal(f.journal.get(never).status,'failed');assert.equal(f.journal.get(never).result,'Target disabled before dispatch');
+ const offered=approved(f,'target-b');const first=f.journal.leasePending(LEASE_MS)!;assert.equal(first.id,offered);
+ disable('target-b');f.tick(LEASE_MS);
+ // The expired dispatch goes back to the queue, finds its target disabled and is reconciled instead.
+ const offer=f.journal.leasePending(LEASE_MS)!;
+ assert.equal(offer.id,offered);assert.equal(offer.kind,'reconcile');assert.equal(f.journal.get(offered).status,'unknown');
 }finally{f.db.close()}});

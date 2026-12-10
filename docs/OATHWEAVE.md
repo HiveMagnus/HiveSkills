@@ -13,9 +13,9 @@ Native machine credentials and standalone authentication remain available.
 HiveSkills accepts one exact audience on Oathweave user and service tokens: `hiveskills` by
 default. `OATHWEAVE_AUDIENCE` changes it. A suite v4 Agent server sets the per-server form
 `hiveskills@<serverId>` (for example `hiveskills@lab-agents-1`), so a token issued for another
-server's HiveSkills is refused. The value is one audience only: a lowercase product name, or a
-product name, `@` and a server ID (lowercase letters, digits and single dashes, at most 48
-characters). Several audiences, spaces or a URL stop the start. Unset or blank keeps
+server's HiveSkills is refused. The value is `hiveskills` or `hiveskills@<serverId>`, where the server ID is lowercase
+letters, digits and single dashes (at most 48 characters, starting with a letter, not ending in a
+dash). Another product's audience, several audiences, spaces or a URL stop the start. Unset or blank keeps
 `hiveskills`, and nothing else changes.
 
 ## Service tokens

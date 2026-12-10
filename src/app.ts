@@ -23,7 +23,7 @@ import { persistArchive, assertSkillId, removeArchive } from './archive.js';
 import { createAdminAuthenticator, createSession, readAuth, removeSession, sessionCookie, validUsername } from './auth.js';
 import { store, deploymentJournal, ReleaseRefusedError, RevocationSequenceError } from './db.js';
 import { requireMagnusExecutor, executeMagnusJob, journalStatus, magnusExecutorEnabled } from './magnus-deployment.js';
-import { DEPLOYMENT_EXECUTE_PERMISSION, executorMode, pullLeaseMs } from './executor-mode.js';
+import { DEPLOYMENT_EXECUTE_PERMISSION, executorMode, pullLeaseMs, pullRegistryId } from './executor-mode.js';
 import { type Publication } from './deployment-journal.js';
 import { z } from 'zod';
 import { hiveXuiStubResponse } from './hivexui-stub.js';
@@ -902,6 +902,7 @@ app.put('/v1/targets/:target/posture', requireDeploymentExecutor, async (c) => {
   if (!store.getTarget(target)) throw new HTTPException(404, { message: 'Target not found' });
   const parsed = TargetPostureBody.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success || parsed.data.target !== target) throw new HTTPException(400, { message: 'A posture for exactly this target is required' });
+  if (parsed.data.registryId !== pullRegistryId(process.env)) throw new HTTPException(409, { message: 'The posture names another registry' });
   const posture = deploymentJournal.recordPosture(target, parsed.data, c.get('auth').username);
   return c.json(posture);
 });

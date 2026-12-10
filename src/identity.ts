@@ -8,20 +8,30 @@ import {
 /** HiveSkills' resource audience when the `OATHWEAVE_AUDIENCE` setting is unset. */
 export const OATHWEAVE_AUDIENCE = 'hiveskills';
 
-/** A product audience (`hiveskills`) or a per-server one (`hiveskills@<serverId>`), as Oathweave issues them. */
-const OATHWEAVE_AUDIENCE_PATTERN = /^[a-z][a-z0-9-]{0,47}(?:@(?!.*--)[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?)?$/;
+/**
+ * HiveSkills' own audience: `hiveskills`, or `hiveskills@<serverId>` on a suite v4 Agent server. The
+ * server ID follows HiveCommon's link-kit rule (lowercase letters, digits and single dashes, at most
+ * 48 characters, starting with a letter, not ending in a dash). Another product's name is refused,
+ * so a typo cannot make HiveSkills accept tokens issued for another product.
+ */
+const OATHWEAVE_AUDIENCE_PATTERN = /^hiveskills(?:@((?!.*--)[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?))?$/;
 
 /**
  * `OATHWEAVE_AUDIENCE`: the one audience accepted on Oathweave user and service tokens. Unset (or
- * blank) keeps `hiveskills`; a suite v4 Agent server sets `hiveskills@<serverId>`. Anything that is
- * not one product audience or `<product>@<serverId>` stops the start.
+ * blank) keeps `hiveskills`; a suite v4 Agent server sets `hiveskills@<serverId>`. Anything else
+ * (another product, several audiences, spaces, a URL) stops the start.
  */
 export function oathweaveAudience(raw: string | undefined): string {
   if (raw === undefined || raw.trim() === '') return OATHWEAVE_AUDIENCE;
   const value = raw.trim();
   if (!OATHWEAVE_AUDIENCE_PATTERN.test(value))
-    throw new Error('OATHWEAVE_AUDIENCE must be one audience: a product name such as hiveskills, or <product>@<serverId>');
+    throw new Error('OATHWEAVE_AUDIENCE must be hiveskills or hiveskills@<serverId>');
   return value;
+}
+
+/** The server ID of a per-server audience (`hiveskills@<serverId>`), or undefined for `hiveskills`. */
+export function audienceServerId(audience: string): string | undefined {
+  return OATHWEAVE_AUDIENCE_PATTERN.exec(audience)?.[1];
 }
 
 export interface OathweaveOptions {

@@ -619,17 +619,22 @@ approval are unchanged; what happens after approval moves to three service route
 
 Each needs an Oathweave service token for this registry's audience (`OATHWEAVE_AUDIENCE`) with the
 permission `hiveskills:deployments:execute`; in push mode they answer `409 executor_mode_push`.
-Pull mode needs the `OATHWEAVE_*` settings, refuses `HIVE_SKILLS_MAGNUS_EXECUTOR_JSON`, and turns
-the legacy SSH worker off.
+Pull mode needs the `OATHWEAVE_*` settings and this registry's ID (`HIVE_SKILLS_REGISTRY_ID`, or
+the server ID of `OATHWEAVE_AUDIENCE=hiveskills@<serverId>`), refuses
+`HIVE_SKILLS_MAGNUS_EXECUTOR_JSON`, and turns the legacy SSH worker off. A posture report that
+names another registry is refused (`409`).
 
 Exactly-once is kept the same way as in push mode: the HiveSkills job ID is Magnus's key, Magnus
 admits a job ID at most once and answers a repeat with the outcome it already has, and a job whose
 outcome is uncertain is reconciled, never replayed.
 
-- A lease lasts `HIVE_SKILLS_PULL_LEASE_SECONDS` (default `180`, `30`-`900`). A dispatch lease
+- A lease lasts `HIVE_SKILLS_PULL_LEASE_SECONDS` (default `180`, `30`-`900`; read only in pull mode). A dispatch lease
   that runs out without a report puts its job back in the queue while the approval still holds;
   after that the job becomes `unknown` and is offered for reconciliation, because Magnus may have
   admitted it. An approval that runs out before the job was ever offered fails it, as in push mode.
+- Only enabled targets are offered. A target disabled after approval fails a job that was never
+  offered (`Target disabled before dispatch`, as the push worker does); a job offered before is
+  reconciled instead.
 - `completed`, `failed` and `not_admitted` settle the job. `running` leaves it `unknown` and
   offers it for reconciliation again after 15 seconds. `unknown` waits for an operator:
   `POST /admin/deployments/jobs/{id}/reconcile` then offers it to Magnus on its next pull (`202`)
