@@ -10,9 +10,9 @@
   Magnus leases approved and uncertain deployments from `GET /v1/deployments/pending`, reports to
   `POST /v1/deployments/{id}/result` and `PUT /v1/targets/{target}/posture`, with an Oathweave
   service token holding `hiveskills:deployments:execute`. Operators read reported readiness at
-  `GET /admin/targets/{target}/posture`. Pull mode also needs this registry's ID
-  (`HIVE_SKILLS_REGISTRY_ID`, default the server ID of the audience), which posture reports must
-  name, and offers only enabled targets. The lease setting is read only in pull mode.
+  `GET /admin/targets/{target}/posture`. Pull mode requires a per-server audience and offers only
+  enabled targets. Posture reports must name the registry ID (`HIVE_SKILLS_REGISTRY_ID`, default
+  the server ID from the audience). The lease setting is read only in pull mode.
 - Migration `managed-format-7` adds two side tables (pull-mode leases and reported readiness). Job
   rows are unchanged; push mode and older binaries ignore the tables.
 - Rebuilds the suite container images with Node.js 26.15.0.

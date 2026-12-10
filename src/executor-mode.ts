@@ -56,22 +56,20 @@ export function checkExecutorSettings(env: NodeJS.ProcessEnv): void {
   pullRegistryId(env);
 }
 
-const REGISTRY_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,62}$/;
+export const PULL_REGISTRY_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 /**
  * The ID Magnus knows this registry by in pull mode: `HIVE_SKILLS_REGISTRY_ID`, or else the server ID
  * of a per-server `OATHWEAVE_AUDIENCE` (`hiveskills@<serverId>`). Magnus's posture reports must name
- * it. Pull mode refuses to start when neither gives one.
+ * it. A per-server audience is required even with an explicit registry ID.
  */
 export function pullRegistryId(env: NodeJS.ProcessEnv): string {
-  const explicit = env.HIVE_SKILLS_REGISTRY_ID?.trim();
-  if (explicit) {
-    if (!REGISTRY_ID_PATTERN.test(explicit)) throw new Error('HIVE_SKILLS_REGISTRY_ID must be 2-63 lowercase letters, digits or dashes, starting with a letter or digit');
-    return explicit;
-  }
   const serverId = audienceServerId(oathweaveAudience(env.OATHWEAVE_AUDIENCE));
-  if (serverId && REGISTRY_ID_PATTERN.test(serverId)) return serverId;
-  throw new Error('HIVE_SKILLS_EXECUTOR_MODE=pull needs this registry\'s ID: set OATHWEAVE_AUDIENCE=hiveskills@<serverId> or HIVE_SKILLS_REGISTRY_ID');
+  if (!serverId) throw new Error('HIVE_SKILLS_EXECUTOR_MODE=pull requires OATHWEAVE_AUDIENCE=hiveskills@<serverId>');
+  const explicit = env.HIVE_SKILLS_REGISTRY_ID?.trim();
+  if (!explicit) return serverId;
+  if (!PULL_REGISTRY_ID_PATTERN.test(explicit)) throw new Error('HIVE_SKILLS_REGISTRY_ID must be 1-63 lowercase letters, digits or dashes, starting with a letter or digit');
+  return explicit;
 }
 
 export const executorMode = (): ExecutorMode => parseExecutorMode(process.env.HIVE_SKILLS_EXECUTOR_MODE);

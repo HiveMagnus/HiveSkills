@@ -216,8 +216,10 @@ test('the executor mode defaults to push and pull accepts only Oathweave-authent
   // Pull mode needs the registry ID Magnus's reports must name: the audience's server ID, or explicit.
   assert.equal(modes.pullRegistryId(pull), 'lab-1');
   assert.equal(modes.pullRegistryId({ ...pull, HIVE_SKILLS_REGISTRY_ID: 'skills-registry' }), 'skills-registry');
-  modes.checkExecutorSettings({ HIVE_SKILLS_EXECUTOR_MODE: 'pull', ...oathweaveEnv, HIVE_SKILLS_REGISTRY_ID: 'skills-registry' });
-  assert.throws(() => modes.checkExecutorSettings({ HIVE_SKILLS_EXECUTOR_MODE: 'pull', ...oathweaveEnv }), /registry's ID/);
+  for (const audience of [undefined, 'hiveskills']) {
+    assert.throws(() => modes.checkExecutorSettings({ ...pull, OATHWEAVE_AUDIENCE: audience, HIVE_SKILLS_REGISTRY_ID: 'skills-registry' }), /requires OATHWEAVE_AUDIENCE/);
+  }
+  assert.equal(modes.pullRegistryId({ ...pull, OATHWEAVE_AUDIENCE: 'hiveskills@a' }), 'a');
   assert.throws(() => modes.pullRegistryId({ ...pull, HIVE_SKILLS_REGISTRY_ID: 'Bad_ID' }), /HIVE_SKILLS_REGISTRY_ID/);
 });
 

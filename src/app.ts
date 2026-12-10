@@ -23,7 +23,7 @@ import { persistArchive, assertSkillId, removeArchive } from './archive.js';
 import { createAdminAuthenticator, createSession, readAuth, removeSession, sessionCookie, validUsername } from './auth.js';
 import { store, deploymentJournal, ReleaseRefusedError, RevocationSequenceError } from './db.js';
 import { requireMagnusExecutor, executeMagnusJob, journalStatus, magnusExecutorEnabled } from './magnus-deployment.js';
-import { DEPLOYMENT_EXECUTE_PERMISSION, executorMode, pullLeaseMs, pullRegistryId } from './executor-mode.js';
+import { DEPLOYMENT_EXECUTE_PERMISSION, PULL_REGISTRY_ID_PATTERN, executorMode, pullLeaseMs, pullRegistryId } from './executor-mode.js';
 import { type Publication } from './deployment-journal.js';
 import { z } from 'zod';
 import { hiveXuiStubResponse } from './hivexui-stub.js';
@@ -865,7 +865,7 @@ const targetSlug = z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/);
 const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/);
 /** The readiness Magnus serves at GET /api/v1/hiveskills/targets/:target in push mode. */
 const TargetPostureBody = z.object({
-  registryId: targetSlug,
+  registryId: z.string().regex(PULL_REGISTRY_ID_PATTERN),
   target: targetSlug,
   nodeId: z.string().min(1).max(128),
   agentTarget: targetSlug,

@@ -619,8 +619,8 @@ approval are unchanged; what happens after approval moves to three service route
 
 Each needs an Oathweave service token for this registry's audience (`OATHWEAVE_AUDIENCE`) with the
 permission `hiveskills:deployments:execute`; in push mode they answer `409 executor_mode_push`.
-Pull mode needs the `OATHWEAVE_*` settings and this registry's ID (`HIVE_SKILLS_REGISTRY_ID`, or
-the server ID of `OATHWEAVE_AUDIENCE=hiveskills@<serverId>`), refuses
+Pull mode needs the `OATHWEAVE_*` settings, including `OATHWEAVE_AUDIENCE=hiveskills@<serverId>`.
+The registry ID defaults to that server ID and can be set with `HIVE_SKILLS_REGISTRY_ID`. Pull mode refuses
 `HIVE_SKILLS_MAGNUS_EXECUTOR_JSON`, and turns the legacy SSH worker off. A posture report that
 names another registry is refused (`409`).
 
