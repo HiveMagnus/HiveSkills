@@ -5,6 +5,7 @@ import { HTTPException } from 'hono/http-exception';
 import { createServiceTokenProvider, type ServiceTokenProvider, type ServiceTokenProviderOptions } from '@hivemagnus/hive-common/oathweave';
 import { maintenanceActive } from './release/runtime.js';
 import { deploymentJournal, store } from './db.js';
+import { executorMode } from './executor-mode.js';
 
 const httpsUrl = z.url().refine((value) => {
   const url = new URL(value);
@@ -39,8 +40,13 @@ export function magnusExecutorConfiguration() {
   return executorConfiguration.parse(JSON.parse(process.env.HIVE_SKILLS_MAGNUS_EXECUTOR_JSON));
 }
 
+/** Approved Magnus deployments are available: pushed with the executor adapter, or pulled by Magnus. */
+export function magnusExecutorEnabled(): boolean {
+  return executorMode() === 'pull' || Boolean(magnusExecutorConfiguration());
+}
+
 export function requireMagnusExecutor() {
-  if (!magnusExecutorConfiguration()) {
+  if (!magnusExecutorEnabled()) {
     throw new HTTPException(503, { message: 'Skill execution requires an explicitly configured Magnus job adapter; native agents and credentials are provisioned through the host installer' });
   }
 }
@@ -210,6 +216,8 @@ export async function executeMagnusJob(id: string, reconcile = false, transport:
 
 /** Dispatch approved jobs one at a time. A dispatch whose outcome is uncertain is never replayed. */
 export function startMagnusDeploymentWorker(): () => Promise<void> {
+  // Pull mode: Magnus leases the work (GET /v1/deployments/pending); nothing is sent from here.
+  if (executorMode() === 'pull') return async () => {};
   if (process.env.HIVE_REHEARSAL === 'true' || process.env.HIVE_SKILLS_DEPLOYMENT_WORKER_ENABLED === 'false' || !magnusExecutorConfiguration()) {
     return async () => {};
   }

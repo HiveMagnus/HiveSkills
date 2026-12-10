@@ -3742,6 +3742,40 @@
         "summary": "POST /admin/targets/{target}/enroll"
       }
     },
+    "/admin/targets/{target}/posture": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; see the native API reference for payloads"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Permission denied"
+          }
+        },
+        "security": [
+          {
+            "resourceBearer": []
+          },
+          {
+            "nativeSession": []
+          }
+        ],
+        "summary": "GET /admin/targets/{target}/posture"
+      }
+    },
     "/admin/updates": {
       "get": {
         "responses": {
@@ -3965,6 +3999,48 @@
           }
         ],
         "summary": "HiveAuditRecord v1 export of the registry audit log"
+      }
+    },
+    "/v1/deployments/{id}/result": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; see the native API reference for payloads"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Permission denied"
+          }
+        },
+        "summary": "POST /v1/deployments/{id}/result"
+      }
+    },
+    "/v1/deployments/pending": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Success; see the native API reference for payloads"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Permission denied"
+          }
+        },
+        "summary": "GET /v1/deployments/pending"
       }
     },
     "/v1/hive/events": {
@@ -4333,6 +4409,32 @@
           }
         ],
         "summary": "Skill release archive with its SHA-256 digest"
+      }
+    },
+    "/v1/targets/{target}/posture": {
+      "put": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; see the native API reference for payloads"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Permission denied"
+          }
+        },
+        "summary": "PUT /v1/targets/{target}/posture"
       }
     },
     "/v1/transparency/entries": {

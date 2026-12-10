@@ -72,6 +72,14 @@ export const SKILLS_MIGRATIONS: Release['migrations'] = [
     readableBy: '^1.12.0',
     note: 'Add signed revocation lists and the append-only transparency log in new tables. Older binaries would store releases without logging them, so they refuse this data; roll back by restoring the pre-upgrade backup.',
   },
+  {
+    component: 'skills',
+    id: 'managed-format-7',
+    checksum: '8ea8767699fe572a7238ec426b62502de00ccb0110f1f47c91821661fad0194f',
+    impact: 'fast',
+    readableBy: '^1.12.0',
+    note: 'Add pull-mode deployment leases and reported target readiness in side tables; job rows, push mode and older binaries are unaffected.',
+  },
 ];
 /**
  * The oldest HiveSkills whose code reads data written by this one. 1.12.0 is the first release that

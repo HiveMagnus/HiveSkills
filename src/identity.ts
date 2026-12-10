@@ -5,7 +5,24 @@ import {
   type OathweaveVerifierOptions,
 } from '@hivemagnus/hive-common/oathweave';
 
+/** HiveSkills' resource audience when the `OATHWEAVE_AUDIENCE` setting is unset. */
 export const OATHWEAVE_AUDIENCE = 'hiveskills';
+
+/** A product audience (`hiveskills`) or a per-server one (`hiveskills@<serverId>`), as Oathweave issues them. */
+const OATHWEAVE_AUDIENCE_PATTERN = /^[a-z][a-z0-9-]{0,47}(?:@(?!.*--)[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?)?$/;
+
+/**
+ * `OATHWEAVE_AUDIENCE`: the one audience accepted on Oathweave user and service tokens. Unset (or
+ * blank) keeps `hiveskills`; a suite v4 Agent server sets `hiveskills@<serverId>`. Anything that is
+ * not one product audience or `<product>@<serverId>` stops the start.
+ */
+export function oathweaveAudience(raw: string | undefined): string {
+  if (raw === undefined || raw.trim() === '') return OATHWEAVE_AUDIENCE;
+  const value = raw.trim();
+  if (!OATHWEAVE_AUDIENCE_PATTERN.test(value))
+    throw new Error('OATHWEAVE_AUDIENCE must be one audience: a product name such as hiveskills, or <product>@<serverId>');
+  return value;
+}
 
 export interface OathweaveOptions {
   issuer: string;
@@ -105,7 +122,7 @@ export function configuredOathweaveVerifier() {
       issuer: process.env.OATHWEAVE_ISSUER,
       jwksUrl: process.env.OATHWEAVE_JWKS_URL,
       userinfoUrl: process.env.OATHWEAVE_USERINFO_URL,
-      audience: OATHWEAVE_AUDIENCE,
+      audience: oathweaveAudience(process.env.OATHWEAVE_AUDIENCE),
       nativeIssuers: nativeIssuersFromEnv(process.env.OATHWEAVE_NATIVE_ISSUERS),
     });
   }

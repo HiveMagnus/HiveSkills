@@ -45,6 +45,10 @@ const ACTIONS: Record<string, Mapping> = {
   'deployment.queued': { action: 'deployment.queue', target: 'target', withId: true },
   'deployment.approved': { action: 'deployment.approve', target: 'target', withId: true },
   'deployment.reconciled': { action: 'deployment.reconcile', target: 'target', withId: true },
+  // Pull mode: Magnus leased a deployment, reported on one, or an operator asked for reconciliation.
+  'deployment.leased': { action: 'deployment.lease', target: 'target', withId: true },
+  'deployment.reported': { action: 'deployment.report', target: 'target', withId: true, outcome: (details) => details['status'] === 'failed' || details['status'] === 'not_admitted' ? 'failure' : 'success' },
+  'deployment.reconcile_requested': { action: 'deployment.reconcile_request', target: 'target', withId: true },
   // The legacy SSH worker's outcome for a queued job.
   'deployment.finished': { action: 'deployment.complete', target: 'target', withId: true, outcome: (details) => details['status'] === 'completed' ? 'success' : 'failure' },
 };

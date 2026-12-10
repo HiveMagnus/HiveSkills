@@ -187,3 +187,61 @@ test('an Oathweave-only configuration never falls back on a 403', async () => {
   await assert.rejects(executor.executeMagnusJob(job(), true, async () => { calls++; return { status: 403, body: '' }; }), /bounded job result/);
   assert.equal(calls, 1);
 });
+
+// Pull mode (HIVE_SKILLS_EXECUTOR_MODE=pull): Magnus fetches the work, so nothing is sent from here.
+const modes = await import('./executor-mode.js');
+
+test('the executor mode defaults to push and pull accepts only Oathweave-authenticated Magnus', () => {
+  assert.equal(modes.parseExecutorMode(undefined), 'push');
+  assert.equal(modes.parseExecutorMode(''), 'push');
+  assert.equal(modes.parseExecutorMode('push'), 'push');
+  assert.equal(modes.parseExecutorMode(' pull '), 'pull');
+  assert.throws(() => modes.parseExecutorMode('poll'), /HIVE_SKILLS_EXECUTOR_MODE/);
+  assert.equal(modes.parsePullLeaseSeconds(undefined), 180);
+  assert.equal(modes.parsePullLeaseSeconds('30'), 30);
+  assert.equal(modes.parsePullLeaseSeconds('900'), 900);
+  for (const raw of ['29', '901', '1.5', 'soon']) assert.throws(() => modes.parsePullLeaseSeconds(raw), /HIVE_SKILLS_PULL_LEASE_SECONDS/, raw);
+  const oathweaveEnv = { OATHWEAVE_ISSUER: 'https://identity.example.com', OATHWEAVE_JWKS_URL: 'https://identity.example.com/jwks', OATHWEAVE_USERINFO_URL: 'https://identity.example.com/userinfo' };
+  // Push mode is unchanged: the executor JSON and missing Oathweave settings are both fine.
+  modes.checkExecutorSettings({ HIVE_SKILLS_MAGNUS_EXECUTOR_JSON: '{}' });
+  modes.checkExecutorSettings({});
+  modes.checkExecutorSettings({ HIVE_SKILLS_EXECUTOR_MODE: 'pull', ...oathweaveEnv });
+  assert.throws(() => modes.checkExecutorSettings({ HIVE_SKILLS_EXECUTOR_MODE: 'pull', ...oathweaveEnv, HIVE_SKILLS_MAGNUS_EXECUTOR_JSON: '{"url":"https://magnus.example.com"}' }), /must be unset/);
+  assert.throws(() => modes.checkExecutorSettings({ HIVE_SKILLS_EXECUTOR_MODE: 'pull' }), /OATHWEAVE_ISSUER/);
+  assert.throws(() => modes.checkExecutorSettings({ HIVE_SKILLS_PULL_LEASE_SECONDS: '5' }), /HIVE_SKILLS_PULL_LEASE_SECONDS/);
+});
+
+test('pull mode enables Magnus deployments without the executor adapter; push mode still needs it', () => {
+  const saved = process.env.HIVE_SKILLS_MAGNUS_EXECUTOR_JSON;
+  delete process.env.HIVE_SKILLS_MAGNUS_EXECUTOR_JSON;
+  try {
+    assert.equal(executor.magnusExecutorEnabled(), false);
+    assert.throws(() => executor.requireMagnusExecutor(), /explicitly configured Magnus job adapter/);
+    process.env.HIVE_SKILLS_EXECUTOR_MODE = 'pull';
+    assert.equal(executor.magnusExecutorEnabled(), true);
+    executor.requireMagnusExecutor();
+  } finally {
+    delete process.env.HIVE_SKILLS_EXECUTOR_MODE;
+    if (saved !== undefined) process.env.HIVE_SKILLS_MAGNUS_EXECUTOR_JSON = saved;
+  }
+});
+
+test('in pull mode the Magnus worker neither recovers nor dispatches: approved work waits for Magnus to pull it', async () => {
+  configure({ url: 'https://magnus.example.com', credentialFile: fallbackFile });
+  const id = job();
+  deploymentJournal.approve(id, 'admin', String(deploymentJournal.get(id).publication_sha256));
+  process.env.HIVE_SKILLS_EXECUTOR_MODE = 'pull';
+  const stop = executor.startMagnusDeploymentWorker();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    assert.equal(deploymentJournal.get(id).status, 'queued');
+    const offer = deploymentJournal.leasePending(60_000);
+    assert.equal(offer?.id, id);
+    assert.equal(offer?.kind, 'dispatch');
+    deploymentJournal.recordPulledResult(id, { leaseId: offer!.leaseId, jobId: 'magnus-pulled', status: 'completed', result: 'activated' });
+    assert.equal(deploymentJournal.get(id).status, 'completed');
+  } finally {
+    await stop();
+    delete process.env.HIVE_SKILLS_EXECUTOR_MODE;
+  }
+});

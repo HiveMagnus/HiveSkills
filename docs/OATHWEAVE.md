@@ -8,8 +8,23 @@ online session revocation are mandatory. Tokens have one exact product audience
 and a maximum fifteen-minute lifetime. Permissions are not inferred from roles.
 Native machine credentials and standalone authentication remain available.
 
-Service (client-credentials) tokens are accepted only by `GET /v1/audit/export` and
-need the `hiveskills:audit:read` permission; they need no account link. Oathweave signs
+## Token audience
+
+HiveSkills accepts one exact audience on Oathweave user and service tokens: `hiveskills` by
+default. `OATHWEAVE_AUDIENCE` changes it. A suite v4 Agent server sets the per-server form
+`hiveskills@<serverId>` (for example `hiveskills@lab-agents-1`), so a token issued for another
+server's HiveSkills is refused. The value is one audience only: a lowercase product name, or a
+product name, `@` and a server ID (lowercase letters, digits and single dashes, at most 48
+characters). Several audiences, spaces or a URL stop the start. Unset or blank keeps
+`hiveskills`, and nothing else changes.
+
+## Service tokens
+
+Service (client-credentials) tokens are accepted by `GET /v1/audit/export`, which
+needs the `hiveskills:audit:read` permission, and in pull mode
+(`HIVE_SKILLS_EXECUTOR_MODE=pull`) by the Magnus routes `GET /v1/deployments/pending`,
+`POST /v1/deployments/{id}/result` and `PUT /v1/targets/{target}/posture`, which need
+`hiveskills:deployments:execute`. They need no account link. Oathweave signs
 client-credentials tokens with its native issuer unless the client's policy selects the
 browser issuer: list those native issuer identifiers (for example its `JWT_ISSUER`) in
 the optional comma-separated `OATHWEAVE_NATIVE_ISSUERS`. A native issuer is accepted
