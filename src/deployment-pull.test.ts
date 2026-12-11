@@ -54,9 +54,9 @@ const sign = (subject: string, claims: Record<string, unknown>, audience: string
     .setAudience(audience).setJti('fake-jti').setIssuedAt().setExpirationTime('5m').sign(keys.privateKey);
 const magnusToken = (permissions = ['hiveskills:deployments:execute'], audience = 'hiveskills@lab-agents-1') =>
   sign('magnus-ops', { actorType: 'SERVICE_ACCOUNT', token_type: 'access', clientId: 'magnus-ops', roles: [], permissions }, audience);
-const userToken = () =>
+const userToken = (authTime = Math.floor(Date.now() / 1000)) =>
   sign('fake-admin', { actorType: 'USER', sessionId: 'fake-session', clientId: 'hivexui-agents--lab-agents-1',
-    hive_installation: 'lab-agents-1', auth_time: Math.floor(Date.now() / 1000),
+    hive_installation: 'lab-agents-1', auth_time: authTime,
     roles: ['SUPER_ADMIN'], permissions: ['hiveskills:deployments:execute', 'hiveskills:admin'] }, 'hiveskills@lab-agents-1');
 const bearer = async (token?: Promise<string>) => ({ authorization: `Bearer ${await (token ?? magnusToken())}` });
 /** Magnus's token for the result and posture calls. */
@@ -74,6 +74,11 @@ const call = async (path: string, init: { method?: string; headers?: Record<stri
 const approvedJob = async (): Promise<string> => {
   const preview = await call('/admin/deployments/agent-1', { method: 'POST', headers: admin });
   assert.equal(preview.status, 201, JSON.stringify(preview.body));
+  const stale = await call(`/admin/deployments/jobs/${preview.body!.id}/approve`, { method: 'POST',
+    headers: await bearer(userToken(Math.floor(Date.now() / 1000) - 301)),
+    body: { publicationSha256: preview.body!.publication_sha256 } });
+  assert.equal(stale.status, 403);
+  assert.equal(stale.body?.error?.code, 'step_up_required');
   const approval = await call(`/admin/deployments/jobs/${preview.body!.id}/approve`, { method: 'POST', headers: admin, body: { publicationSha256: preview.body!.publication_sha256 } });
   assert.equal(approval.status, 202, JSON.stringify(approval.body));
   return String(preview.body!.id);
