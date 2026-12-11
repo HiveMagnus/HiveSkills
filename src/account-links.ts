@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 
 const link = z
   .object({
@@ -29,4 +30,10 @@ export function linkedLocalId(
   if (matches.length !== 1)
     throw new Error('An explicit product account link is required');
   return matches[0]!.localId;
+}
+
+/** Stable registry attribution for a user authorized by this Agent server's Oathweave role. */
+export function agentIdentityId(identity: { issuer: string; subject: string }): string {
+  const key = createHash('sha256').update(JSON.stringify([identity.issuer, identity.subject])).digest('hex');
+  return 'oathweave-' + key.slice(0, 40);
 }

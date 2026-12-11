@@ -71,6 +71,7 @@ export function createIdentityVerifier(
   options: OathweaveOptions,
   overrides: Pick<OathweaveVerifierOptions, 'keys' | 'fetch' | 'now'> = {},
 ) {
+  const agentServer = audienceServerId(options.audience);
   const verifier = createOathweaveVerifier({
     issuer: options.issuer,
     audience: options.audience,
@@ -87,6 +88,8 @@ export function createIdentityVerifier(
     // The shared verifier treats an absent `roles` claim as no roles and also accepts
     // RFC 9068 `client_id`; this registry has always required both claims as issued.
     if (!Array.isArray(principal.claims.roles) || typeof principal.claims.clientId !== 'string')
+      throw new OathweaveError('invalid_claims');
+    if (agentServer && principal.claims['hive_installation'] !== agentServer)
       throw new OathweaveError('invalid_claims');
     return {
       subject: principal.subject,

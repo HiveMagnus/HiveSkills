@@ -19,6 +19,9 @@ process.env.OATHWEAVE_ISSUER = 'https://identity.example.com';
 process.env.OATHWEAVE_JWKS_URL = 'https://identity.example.com/jwks';
 process.env.OATHWEAVE_USERINFO_URL = 'https://identity.example.com/userinfo';
 process.env.OATHWEAVE_AUDIENCE = 'hiveskills@lab-agents-1';
+process.env.HIVESKILLS_OATHWEAVE_IDENTITIES_JSON = JSON.stringify([
+  { issuer: process.env.OATHWEAVE_ISSUER, subject: 'fake-admin', localId: 'admin' },
+]);
 delete process.env.HIVE_SKILLS_MAGNUS_EXECUTOR_JSON;
 const keys = await generateKeyPair('RS256');
 const jwks = { keys: [{ ...(await exportJWK(keys.publicKey)), kid: 'test' }] };
@@ -36,8 +39,7 @@ globalThis.fetch = async (input, init) => {
 
 await (await import('./upgrade.js')).skillsMigration([], true);
 const app = (await import('./app.js')).default;
-const { createSession } = await import('./auth.js');
-const { deploymentJournal, store } = await import('./db.js');
+const { deploymentJournal } = await import('./db.js');
 
 after(() => {
   globalThis.fetch = originalFetch;
@@ -47,17 +49,19 @@ after(() => {
 });
 
 const url = 'https://registry.test';
-const admin = 'hive_skills_session=' + createSession('admin');
 const sign = (subject: string, claims: Record<string, unknown>, audience: string) =>
   new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid: 'test' }).setSubject(subject).setIssuer(process.env.OATHWEAVE_ISSUER!)
     .setAudience(audience).setJti('fake-jti').setIssuedAt().setExpirationTime('5m').sign(keys.privateKey);
 const magnusToken = (permissions = ['hiveskills:deployments:execute'], audience = 'hiveskills@lab-agents-1') =>
   sign('magnus-ops', { actorType: 'SERVICE_ACCOUNT', token_type: 'access', clientId: 'magnus-ops', roles: [], permissions }, audience);
 const userToken = () =>
-  sign('fake-admin', { actorType: 'USER', sessionId: 'fake-session', clientId: 'hivexui-hiveskills', roles: ['SUPER_ADMIN'], permissions: ['hiveskills:deployments:execute', 'hiveskills:admin'] }, 'hiveskills@lab-agents-1');
+  sign('fake-admin', { actorType: 'USER', sessionId: 'fake-session', clientId: 'hivexui-agents--lab-agents-1',
+    hive_installation: 'lab-agents-1', auth_time: Math.floor(Date.now() / 1000),
+    roles: ['SUPER_ADMIN'], permissions: ['hiveskills:deployments:execute', 'hiveskills:admin'] }, 'hiveskills@lab-agents-1');
 const bearer = async (token?: Promise<string>) => ({ authorization: `Bearer ${await (token ?? magnusToken())}` });
 /** Magnus's token for the result and posture calls. */
 const magnus = await bearer();
+const admin = await bearer(userToken());
 const call = async (path: string, init: { method?: string; headers?: Record<string, string>; body?: unknown } = {}) => {
   const response = await app.request(url + path, {
     method: init.method ?? 'GET',
@@ -68,31 +72,28 @@ const call = async (path: string, init: { method?: string; headers?: Record<stri
   return { status: response.status, headers: response.headers, body: text ? JSON.parse(text) as Record<string, any> : null };
 };
 const approvedJob = async (): Promise<string> => {
-  const preview = await call('/admin/deployments/agent-1', { method: 'POST', headers: { cookie: admin } });
+  const preview = await call('/admin/deployments/agent-1', { method: 'POST', headers: admin });
   assert.equal(preview.status, 201, JSON.stringify(preview.body));
-  const approval = await call(`/admin/deployments/jobs/${preview.body!.id}/approve`, { method: 'POST', headers: { cookie: admin }, body: { publicationSha256: preview.body!.publication_sha256 } });
+  const approval = await call(`/admin/deployments/jobs/${preview.body!.id}/approve`, { method: 'POST', headers: admin, body: { publicationSha256: preview.body!.publication_sha256 } });
   assert.equal(approval.status, 202, JSON.stringify(approval.body));
   return String(preview.body!.id);
 };
 const posture = { registryId: 'lab-agents-1', target: 'agent-1', nodeId: 'node-a', agentTarget: 'agent-1', ready: true, reason: 'ready', configurationSha256: 'c'.repeat(64), clientSha256: null, observedAt: '2026-12-10T12:00:00.000Z' };
 
-test('push mode (the default) keeps the pull routes closed and Magnus deployments off without the adapter', async () => {
-  const enroll = await call('/admin/targets/agent-1/enroll', { method: 'POST', headers: { cookie: admin }, body: { channel: 'stable' } });
+test('a linked registry without pull configured keeps the pull routes closed and rejects browser deployment', async () => {
+  const enroll = await call('/admin/targets/agent-1/enroll', { method: 'POST', headers: admin, body: { channel: 'stable' } });
   assert.equal(enroll.status, 201);
   for (const [path, method, body] of [['/v1/deployments/pending', 'GET'], ['/v1/deployments/00000000-0000-4000-8000-000000000000/result', 'POST', {}], ['/v1/targets/agent-1/posture', 'PUT', posture]] as const) {
     const answer = await call(path, { method, headers: await bearer(), ...(body ? { body } : {}) });
     assert.equal(answer.status, 409, path);
     assert.equal(answer.body?.error?.code, 'executor_mode_push');
   }
-  assert.equal((await call('/admin/deployments/capabilities', { headers: { cookie: admin } })).body?.enabled, false);
-  assert.equal((await call('/admin/deployments/agent-1', { method: 'POST', headers: { cookie: admin } })).status, 202, 'the legacy queued route is unchanged');
+  assert.equal((await call('/admin/deployments/capabilities', { headers: admin })).body?.enabled, false);
+  assert.equal((await call('/admin/deployments/agent-1', { method: 'POST', headers: admin })).status, 503);
 });
 
 test('pull mode: only a service token for this audience with hiveskills:deployments:execute may pull', async () => {
   process.env.HIVE_SKILLS_EXECUTOR_MODE = 'pull';
-  // The legacy job queued above is not a Magnus job; settle it so the target is free.
-  const legacy = (await call('/admin/deployments', { headers: { cookie: admin } })).body as unknown as Array<{ id: string }>;
-  for (const row of legacy) store.finishDeployment(row.id, false, 'fixture');
   const pending = (headers: Record<string, string>) => call('/v1/deployments/pending', { headers });
   assert.equal((await pending({})).status, 401);
   assert.equal((await pending({ authorization: 'Bearer not-a-token' })).status, 401);
@@ -103,7 +104,7 @@ test('pull mode: only a service token for this audience with hiveskills:deployme
   const none = await pending(await bearer());
   assert.equal(none.status, 204);
   assert.equal(none.headers.get('cache-control'), 'no-store');
-  assert.equal((await call('/admin/deployments/capabilities', { headers: { cookie: admin } })).body?.enabled, true);
+  assert.equal((await call('/admin/deployments/capabilities', { headers: admin })).body?.enabled, true);
 });
 
 test('pull mode: Magnus leases an approved deployment, reports once, and a lost answer can be repeated', async () => {
@@ -140,7 +141,7 @@ test('pull mode: an operator reconcile offers the job to Magnus instead of calli
   const running = await call(`/v1/deployments/${id}/result`, { method: 'POST', headers: magnus, body: { leaseId: offer.body!.leaseId, jobId: 'hiveskills-magnus-job-2', status: 'unknown', result: 'Receipt unavailable; original operation retained' } });
   assert.equal(running.body!.status, 'unknown');
   assert.equal((await call('/v1/deployments/pending', { headers: await bearer() })).status, 204);
-  const requested = await call(`/admin/deployments/jobs/${id}/reconcile`, { method: 'POST', headers: { cookie: admin } });
+  const requested = await call(`/admin/deployments/jobs/${id}/reconcile`, { method: 'POST', headers: admin });
   assert.equal(requested.status, 202);
   const reconcile = await call('/v1/deployments/pending', { headers: await bearer() });
   assert.equal(reconcile.body!.kind, 'reconcile');
@@ -151,16 +152,16 @@ test('pull mode: an operator reconcile offers the job to Magnus instead of calli
 
 test('pull mode: Magnus reports target readiness and operators read it', async () => {
   const put = (target: string, body: unknown) => call(`/v1/targets/${target}/posture`, { method: 'PUT', headers: magnus, body });
-  assert.equal((await call('/admin/targets/agent-1/posture', { headers: { cookie: admin } })).status, 404);
+  assert.equal((await call('/admin/targets/agent-1/posture', { headers: admin })).status, 404);
   assert.equal((await put('agent-1', { ...posture, target: 'agent-2' })).status, 400);
   assert.equal((await put('agent-1', { ...posture, secret: 'x' })).status, 400);
   assert.equal((await put('agent-9', { ...posture, target: 'agent-9' })).status, 404);
   const otherRegistry = await put('agent-1', { ...posture, registryId: 'lab-agents-2' });
   assert.equal(otherRegistry.status, 409, 'a report for another registry is refused');
-  assert.equal((await call('/admin/targets/agent-1/posture', { headers: { cookie: admin } })).status, 404, 'and not stored');
+  assert.equal((await call('/admin/targets/agent-1/posture', { headers: admin })).status, 404, 'and not stored');
   const stored = await put('agent-1', posture);
   assert.equal(stored.status, 200);
-  const read = await call('/admin/targets/agent-1/posture', { headers: { cookie: admin } });
+  const read = await call('/admin/targets/agent-1/posture', { headers: admin });
   assert.equal(read.status, 200);
   assert.deepEqual({ ...read.body, receivedAt: undefined }, { ...posture, receivedAt: undefined });
   assert.equal((await call('/admin/targets/agent-1/posture', { headers: magnus })).status, 401, 'Magnus cannot use the operator read');
@@ -168,7 +169,7 @@ test('pull mode: Magnus reports target readiness and operators read it', async (
 
 test('pull mode: a target disabled after approval is not offered and its job fails as in push mode', async () => {
   const id = await approvedJob();
-  const disable = await call('/admin/targets/agent-1', { method: 'PUT', headers: { cookie: admin }, body: { host: 'agent-host.test', username: 'deploy', enabled: false } });
+  const disable = await call('/admin/targets/agent-1', { method: 'PUT', headers: admin, body: { host: 'agent-host.test', username: 'deploy', enabled: false } });
   assert.equal(disable.status, 200, JSON.stringify(disable.body));
   assert.equal((await call('/v1/deployments/pending', { headers: await bearer() })).status, 204);
   const job = deploymentJournal.get(id);

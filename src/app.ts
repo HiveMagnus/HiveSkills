@@ -1,5 +1,5 @@
-import { parseAccountLinks, linkedLocalId } from './account-links.js';
-import { configuredOathweaveVerifier } from './identity.js';
+import { agentIdentityId, parseAccountLinks, linkedLocalId } from './account-links.js';
+import { audienceServerId, configuredOathweaveVerifier, oathweaveAudience } from './identity.js';
 import { OathweaveError } from '@hivemagnus/hive-common/oathweave';
 import { AUDIT_EXPORT_DEFAULT_LIMIT, AUDIT_EXPORT_MAX_LIMIT, AUDIT_READ_PERMISSION, auditExportPage, decodeAuditCursor } from './audit-export.js';
 import { createHealth } from '@hivemagnus/hive-common/health';
@@ -43,6 +43,7 @@ type JsonObject = Record<string, unknown>;
 
 const app = new Hono<{ Variables: Variables }>();
 const verifyIdentity = configuredOathweaveVerifier();
+const linkedServer = audienceServerId(oathweaveAudience(process.env.OATHWEAVE_AUDIENCE));
 const accountLinks=parseAccountLinks(process.env.HIVESKILLS_OATHWEAVE_IDENTITIES_JSON??'[]');
 const loginThrottle = new LoginThrottle();
 // Only configured administrators can sign in with an OS password; no other account reaches PAM.
@@ -88,9 +89,15 @@ const requireAuth = (admin = false): MiddlewareHandler<{ Variables: Variables }>
     try { identity=await verifyIdentity(authorization.slice(7)); } catch { throw new HTTPException(401,{message:'Invalid or revoked identity session'}); }
     const permission=c.req.method==='GET'?'hiveskills:read':c.req.path.startsWith('/admin/deployments')?'hiveskills:deploy':'hiveskills:write';
     if (!identity.permissions.includes(permission) && !identity.permissions.includes('hiveskills:admin')) throw new HTTPException(403,{message:'Permission required'});
-    let username:string;
-    try {username=linkedLocalId(accountLinks,identity);} catch {throw new HTTPException(403,{message:'An explicit registry account link is required'});}
-    const isAdmin=config.adminUsers.has(username);
+    let username: string;
+    let mapped = true;
+    try { username = linkedLocalId(accountLinks, identity); } catch {
+      if (!linkedServer) throw new HTTPException(403, { message: 'An explicit registry account link is required' });
+      username = agentIdentityId(identity);
+      mapped = false;
+    }
+    const isAdmin = linkedServer ? identity.permissions.includes('hiveskills:admin') && (!mapped || config.adminUsers.has(username))
+      : config.adminUsers.has(username);
     if(admin && !isAdmin)throw new HTTPException(403,{message:'Local administrator access is required'});
     // Browser deployment writes need the Magnus job adapter, and an approval needs a sign-in from
     // the last five minutes (with up to 30 seconds of clock skew into the future).
@@ -107,6 +114,7 @@ const requireAuth = (admin = false): MiddlewareHandler<{ Variables: Variables }>
     c.set('auth',{username,isAdmin});
     await next(); return;
   }
+  if (linkedServer) throw new HTTPException(401, { message: 'Sign in through the Ops server' });
   const auth = readAuth(c.req.header('cookie'));
   if (!auth) throw new HTTPException(401, { message: 'Sign in is required' });
   if (admin && !auth.isAdmin) throw new HTTPException(403, { message: 'Administrator access is required' });
@@ -439,6 +447,7 @@ const requestSource = (c: Context): string => {
 };
 
 app.post('/auth/login', async (c) => {
+  if (linkedServer) throw new HTTPException(403, { message: 'Sign in through the Ops server' });
   const body = await requestJson(c);
   const username = text(body.username, 'username', 32);
   const password = text(body.password, 'password', 1024);
