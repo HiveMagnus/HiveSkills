@@ -108,7 +108,7 @@ const requireAuth = (admin = false): MiddlewareHandler<{ Variables: Variables }>
       if (c.req.path.endsWith('/approve')) {
         const authenticatedAt = identity.authTime === undefined ? undefined : identity.authTime * 1000;
         const recent = authenticatedAt !== undefined && Date.now() - authenticatedAt <= 300_000 && authenticatedAt <= Date.now() + 30_000;
-        if (!recent) throw new HTTPException(403, { message: 'Recent Oathweave authentication is required for exact one-use deployment approval' });
+        if (!recent) throw new HiveError('step_up_required', 'Recent Oathweave authentication is required for exact one-use deployment approval', { status: 403 });
       }
     }
     c.set('auth',{username,isAdmin});
