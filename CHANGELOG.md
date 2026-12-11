@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Linked registries use the Ops assignment and explicit Skills permissions for browser sign-in.
+  Existing local account mappings continue to identify migrated operators.
+
 - Adds `OATHWEAVE_AUDIENCE`, the one audience accepted on Oathweave user and service tokens
   (default `hiveskills`, unchanged). A suite v4 Agent server sets `hiveskills@<serverId>`; any
   other value (another product's audience included) stops the start.
