@@ -57,6 +57,15 @@ After a route or schema change, run `npm run generate:openapi` and `npm run cont
 commit the updated snapshots. `tooling/release` has its own tests
 (`npm --prefix tooling/release test`). `node dist/cli.js --help` lists the CLI commands.
 
+## Stable release policy
+
+- Batch routine fixes into weekly patches and features into monthly minor releases.
+  Skip empty releases. Follow SemVer for breaking changes.
+- Expedite critical security fixes and repairs for broken installation or authentication.
+  Keep all required reviews, tests, signatures and publishing approvals.
+- Merge documentation and housekeeping to `main` without cutting a release.
+- Test exact `main` commits privately without public tags or publication. Never move release tags.
+
 ## Conventions
 
 - Strict TypeScript and runtime validation at every API boundary. Security behaviour needs a
