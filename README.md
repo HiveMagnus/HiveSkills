@@ -1,8 +1,21 @@
 # HiveSkills
 
-HiveSkills is the Skills registry for agents: a digest-verified HTTPS archive API with immutable releases, release channels, assignments and audited distribution.
+HiveSkills lets operators publish versioned skills and assign them to agents.
 
-It is one product in the [Hive:Magnus](https://github.com/HiveMagnus/Hive) suite, and it also runs on its own. The [Hive installer](https://github.com/HiveMagnus/Hive#readme) deploys tested combinations of the suite's products.
+![Skills and their installed versions in the Agent console](https://hivemagnus.com/captures/skills.webp)
+
+**Try it on its own.** [Prepare TLS and the environment file](#install), then start the registry.
+
+```sh
+docker run -d --name hiveskills -p 127.0.0.1:4030:4030 -v hiveskills-data:/data \
+  -v "$PWD/tls:/config/tls:ro" --env-file skills.env ghcr.io/hivemagnus/hiveskills:1.14.0
+```
+
+**In Hive 4.** The skills registry runs on each Agent server. Its executor pulls assignments.
+
+[Hive:Magnus](https://hivemagnus.com/) · [HiveSkills guide](https://hivemagnus.com/guides/hiveskills.md)
+
+## Registry and clients
 
 This project was extracted from Hive with its migration history and client protocols intact. `provenance.json` records the source revision and original file hashes.
 
