@@ -672,3 +672,8 @@ Source deployment checks the Node.js used by npm and `/usr/bin/node`, which the
 installed systemd service uses, against the current package `engines.node` policy.
 An unsupported runtime stops deployment before remote writes or service restarts.
 Update the system interpreter as well as any shell-specific Node.js installation.
+
+## Community
+
+Ask usage questions and share examples in [Hive Discussions](https://github.com/HiveMagnus/Hive/discussions).
+For a reproducible bug, [open an issue in HiveSkills](https://github.com/HiveMagnus/HiveSkills/issues/new/choose).
