@@ -16,7 +16,7 @@ The registry is intentionally small and local-first. SQLite records skills, rele
 
 ## Install
 
-Since 1.3, HiveSkills ships only as a container image, `ghcr.io/cheftaco/hiveskills`, for
+Since 1.3, HiveSkills ships only as a container image, `ghcr.io/hivemagnus/hiveskills`, for
 `linux/amd64` and `linux/arm64`. Each release is tagged with its exact version (for example
 `1.14.0`; there is no `latest` tag), and its
 [GitHub release](https://github.com/HiveMagnus/HiveSkills/releases) records the image digest.
@@ -523,7 +523,7 @@ later; it is `null` only when `data` is empty (caught up). `GET /admin/audit` is
 ## Releases
 
 Pushing a `v*` tag runs `.github/workflows/release-image.yml`, which runs CI, builds the image
-for both architectures, publishes it to `ghcr.io/cheftaco/hiveskills` under its exact version
+for both architectures, publishes it to `ghcr.io/hivemagnus/hiveskills` under its exact version
 with a build provenance attestation, and records the digest in a GitHub release.
 
 ## Managed upgrades

@@ -3,7 +3,7 @@
 HiveSkills is the Skills registry of the Hive:Magnus suite: an HTTPS API with digest-verified,
 immutable skill releases, release channels, target assignments, audited distribution and a
 pull-side Hermes bridge. It runs on its own or inside a Hive suite installation, and ships as the
-container image `ghcr.io/cheftaco/hiveskills`. This public Apache-2.0 product was extracted from
+container image `ghcr.io/hivemagnus/hiveskills`. This public Apache-2.0 product was extracted from
 Hive: preserve LICENSE, NOTICE, provenance.json and the immutable database migration history.
 
 ## Privacy

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- The README and AGENTS.md name the published image, `ghcr.io/hivemagnus/hiveskills`.
+
+## [1.14.0] - 2026-12-10
+
 - Linked registries use the Ops assignment and explicit Skills permissions for browser sign-in.
   Existing local account mappings continue to identify migrated operators.
 
