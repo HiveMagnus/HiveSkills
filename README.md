@@ -22,8 +22,8 @@ Since 1.3, HiveSkills ships only as a container image, `ghcr.io/hivemagnus/hives
 [GitHub release](https://github.com/HiveMagnus/HiveSkills/releases) records the image digest.
 
 **With the Hive suite.** HiveSkills is normally installed by `hive.sh`, the
-[Hive suite controller](https://github.com/HiveMagnus/Hive#install-the-suite), in both the
-`core` and `full` profiles. The controller pins the image by digest from a signed release
+[Hive suite controller](https://github.com/HiveMagnus/Hive#install-the-suite), on each Agent server
+(in a Hive 3 suite, in both the `core` and `full` profiles). The controller pins the image by digest from a signed release
 manifest and writes its configuration, secrets and TLS. In the suite, administrators sign in
 through Oathweave from HiveXUI ([direct browser authorization](docs/OATHWEAVE.md)). The signed suite release manifest names the HiveSkills image the
 suite pins; this README does not repeat it, so it cannot go stale.
