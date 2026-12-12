@@ -8,7 +8,7 @@ HiveSkills lets operators publish versioned skills and assign them to agents.
 
 ```sh
 docker run -d --name hiveskills -p 127.0.0.1:4030:4030 -v hiveskills-data:/data \
-  -v "$PWD/tls:/config/tls:ro" --env-file skills.env ghcr.io/hivemagnus/hiveskills:1.14.0
+  -v "$PWD/tls:/config/tls:ro" --env-file skills.env ghcr.io/hivemagnus/hiveskills:1.15.0
 ```
 
 **In Hive 4.** The skills registry runs on each Agent server. Its executor pulls assignments.
@@ -31,7 +31,7 @@ The registry is intentionally small and local-first. SQLite records skills, rele
 
 Since 1.3, HiveSkills ships only as a container image, `ghcr.io/hivemagnus/hiveskills`, for
 `linux/amd64` and `linux/arm64`. Each release is tagged with its exact version (for example
-`1.14.0`; there is no `latest` tag), and its
+`1.15.0`; there is no `latest` tag), and its
 [GitHub release](https://github.com/HiveMagnus/HiveSkills/releases) records the image digest.
 
 **With the Hive suite.** HiveSkills is normally installed by `hive.sh`, the
@@ -68,9 +68,9 @@ NODE_EXTRA_CA_CERTS=/config/tls/server.crt
 EOF
 
 docker run --rm -v hiveskills-data:/data -v "$PWD/tls:/config/tls:ro" \
-  --env-file skills.env ghcr.io/hivemagnus/hiveskills:1.14.0 check
+  --env-file skills.env ghcr.io/hivemagnus/hiveskills:1.15.0 check
 docker run -d --name hiveskills -p 127.0.0.1:4030:4030 -v hiveskills-data:/data \
-  -v "$PWD/tls:/config/tls:ro" --env-file skills.env ghcr.io/hivemagnus/hiveskills:1.14.0
+  -v "$PWD/tls:/config/tls:ro" --env-file skills.env ghcr.io/hivemagnus/hiveskills:1.15.0
 
 # Once it reports healthy
 curl --cacert tls/server.crt https://localhost:4030/healthz
@@ -132,10 +132,8 @@ for the network where the registry is exposed and a certificate covering its pub
 The service account needs write access to the data directory and read access to its TLS files.
 Keep the session secret unchanged on upgrades to preserve active sessions.
 
-The deployment helper is selected automatically; set `HIVE_SKILLS_DEPLOY_SCRIPT` only for an
-intentional override. `scripts/hermes-sync.mjs`, `scripts/archive-utils.mjs`,
-`scripts/deploy-hermes-agent.sh` and the bundled seed source work independently of the process
-working directory.
+Standalone registries can serve archives directly to a native client.
+The registry no longer executes deployment scripts.
 
 ## Bring up the registry server
 
@@ -560,93 +558,42 @@ in `/data`; mount only product-owned protected configuration in `/config`.
 
 ### Approved deployments through Magnus
 
-Suite browser deployments require `HIVE_SKILLS_MAGNUS_EXECUTOR_JSON` with a verified
-HTTPS `url`, optional `caFile`, and at least one way to authenticate:
+Starting in 1.15.0, deployment execution is disabled until configured.
+Standalone registries can still serve archives. On a linked Agent server set
+`HIVE_SKILLS_EXECUTOR_MODE=pull` and configure the scoped Oathweave settings below.
+Magnus leases the exact publication approved by the operator. HiveSkills makes
+no outbound deployment calls.
 
-- `oathweave` (preferred): `{ "tokenUrl", "clientId", "clientSecretFile", "audience", "scope"? }`,
-  this registry's own Oathweave client. HiveSkills then sends short-lived `client_credentials`
-  tokens bound to `audience`, cached and refreshed before they expire, and after a `401` it fetches
-  a new token and retries once. The client secret file has the same protection rules as
-  `credentialFile` and is read at first use; rotating it takes a restart.
-- `credentialFile` (deprecated): a protected file (owned by the service user, mode 0600) holding a
-  long-lived bearer, a dedicated endpoint-scoped grant configured in Magnus; it cannot run
-  arbitrary commands or administer the fleet.
-
-With both, HiveSkills uses the Oathweave token and falls back to `credentialFile`, once per request,
-only when no token can be obtained (the token endpoint is down, the secret file is unreadable) or
-when Magnus still refuses the token with `401` or `403` (a Magnus without Oathweave support for the
-executor routes, or a client it has not linked). Magnus gives those answers before it admits a job,
-so the fallback never dispatches a job twice; no other answer or network failure is retried. Each
-fallback logs a warning. Configure both while moving a registry to Oathweave, then remove
-`credentialFile` (and the static grant in Magnus) once the warnings stop.
-
-A Magnus release that accepts Oathweave tokens on its HiveSkills executor routes (the first one after 3.6.0) accepts this registry's token when:
-
-- the Oathweave client's tokens have audience `magnus` (set `"audience": "magnus"`) and the
-  permission `magnus:hiveskills`, from the issuer Magnus verifies (`OATHWEAVE_ISSUER`, normally the
-  browser issuer, so the client's machine policy selects it);
-- Magnus links the client in `MAGNUS_OATHWEAVE_IDENTITIES_JSON` with role `HIVESKILLS_SERVICE`, the
-  client ID as `subject` and this registry's ID in `MAGNUS_HIVESKILLS_DEPLOYMENTS_JSON` as
-  `localUserId`.
-
-```json
-{"url":"https://magnus.example.com","caFile":"/config/skills-executor-ca.pem",
- "oathweave":{"tokenUrl":"https://identity.example.com/api/v1/oauth/token","clientId":"hiveskills-executor",
-   "clientSecretFile":"/config/skills-executor-client-secret","audience":"magnus","scope":"magnus:hiveskills"},
- "credentialFile":"/config/skills-executor"}
-```
-
-A job whose credential cannot be obtained is marked failed without being dispatched. Each logical registry target must be explicitly
-mapped to an enrolled Magnus node and a configured native agent target. Host-native
-credential files and the pinned HiveSkills sync client are installed by the host
-installer, independently of the application container.
-
-Prepare an exact publication preview, review its releases and digest, then approve
-it once within five minutes using recent authentication. The registry persists
-approval before dispatch. The owning agent verifies immutable archive digests,
-origin, compatibility and the existing native target credential. Magnus retains
-the signed native outcome under the original durable job ID. An interrupted or
-unknown operation is reconciled through that original receipt and never replayed
-under a new ID. A queued approval that expires cannot dispatch.
-
-The Magnus adapter disables the legacy SSH worker. The existing standalone deployment
-route (`POST /admin/deployments/:target`) remains available for recovery when the adapter is
-unconfigured; interrupted legacy jobs are retained as unknown instead of automatically retried.
-Rehearsal mode (`HIVE_REHEARSAL=true`) disables both workers and preserves pending records;
-`HIVE_SKILLS_DEPLOYMENT_WORKER_ENABLED=false` does the same outside a rehearsal. Run an explicit
-backed-up `hive-skills migrate` before starting the new schema on existing state.
-
+Before upgrading, finish outstanding work and reconcile uncertain dispatches
+with the previous release. Remove the outbound executor configuration and its
+credential file mount, and retire its grant. Do not replay a job whose result
+is unknown. Existing deployment and audit records stay in the database.
 
 ### Pull mode: Magnus fetches deployments
-
-`HIVE_SKILLS_EXECUTOR_MODE` (default `push`) says who moves an approved deployment to Magnus.
-`push` is everything above. A suite v4 Agent server sets `pull`: it may not call Magnus, so
-Magnus fetches the work instead and HiveSkills makes no outbound call at all. Preview and one-use
-approval are unchanged; what happens after approval moves to three service routes:
 
 | Route | What Magnus does |
 |---|---|
 | `GET /v1/deployments/pending` | Leases the oldest approved deployment (`kind: "dispatch"`) or uncertain one (`kind: "reconcile"`); `204` when there is none. |
 | `POST /v1/deployments/{id}/result` | Reports the outcome for the lease it holds: `{ "leaseId", "jobId", "status", "result" }`. |
-| `PUT /v1/targets/{target}/posture` | Reports a target's readiness (the answer Magnus gives at `GET /api/v1/hiveskills/targets/{target}` in push mode). Operators read it at `GET /admin/targets/{target}/posture`. |
+| `PUT /v1/targets/{target}/posture` | Reports a target's readiness. Operators read it at `GET /admin/targets/{target}/posture`. |
 
 Each needs an Oathweave service token for this registry's audience (`OATHWEAVE_AUDIENCE`) with the
-permission `hiveskills:deployments:execute`; in push mode they answer `409 executor_mode_push`.
+permission `hiveskills:deployments:execute`. When disabled they answer `409 executor_disabled`.
 Pull mode needs the `OATHWEAVE_*` settings, including `OATHWEAVE_AUDIENCE=hiveskills@<serverId>`.
-The registry ID defaults to that server ID and can be set with `HIVE_SKILLS_REGISTRY_ID`. Pull mode refuses
-`HIVE_SKILLS_MAGNUS_EXECUTOR_JSON`, and turns the legacy SSH worker off. A posture report that
+The registry ID defaults to that server ID and can be set with `HIVE_SKILLS_REGISTRY_ID`. The registry refuses
+`HIVE_SKILLS_MAGNUS_EXECUTOR_JSON`. Remove the retired worker settings before starting. A posture report that
 names another registry is refused (`409`).
 
-Exactly-once is kept the same way as in push mode: the HiveSkills job ID is Magnus's key, Magnus
+For exactly-once delivery, the HiveSkills job ID is Magnus's key, Magnus
 admits a job ID at most once and answers a repeat with the outcome it already has, and a job whose
 outcome is uncertain is reconciled, never replayed.
 
 - A lease lasts `HIVE_SKILLS_PULL_LEASE_SECONDS` (default `180`, `30`-`900`; read only in pull mode). A dispatch lease
   that runs out without a report puts its job back in the queue while the approval still holds;
   after that the job becomes `unknown` and is offered for reconciliation, because Magnus may have
-  admitted it. An approval that runs out before the job was ever offered fails it, as in push mode.
+  admitted it. An approval that runs out before the job was ever offered fails it.
 - Only enabled targets are offered. A target disabled after approval fails a job that was never
-  offered (`Target disabled before dispatch`, as the push worker does); a job offered before is
+  offered (`Target disabled before dispatch`); a job offered before is
   reconciled instead.
 - `completed`, `failed` and `not_admitted` settle the job. `running` leaves it `unknown` and
   offers it for reconciliation again after 15 seconds. `unknown` waits for an operator:

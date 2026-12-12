@@ -1,21 +1,17 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 
 const temporary = mkdtempSync(join(tmpdir(), 'hive-skills-login-audit-test-'));
-const deployScript = join(temporary, 'deploy-stub.sh');
-writeFileSync(deployScript, '#!/bin/sh\nexit 0\n');
-chmodSync(deployScript, 0o700);
 process.env.HIVE_AUTO_MIGRATE = 'true';
 process.env.HIVE_SKILLS_DATA_DIR = temporary;
 process.env.HIVE_SKILLS_SESSION_SECRET = 'obviously-fake-login-audit-secret-0123456789';
 process.env.HIVE_SKILLS_ADMIN_USERS = 'admin,fixture-admin-account';
 process.env.HIVE_SKILLS_PUBLIC_URL = 'https://skills.example.com';
 process.env.HIVE_SKILLS_TARGETS = 'agent-1=deploy@agent-1.example.com';
-process.env.HIVE_SKILLS_DEPLOY_SCRIPT = deployScript;
 process.env.HIVE_SKILLS_TRUSTED_PROXIES = '192.0.2.10';
 
 await (await import('./upgrade.js')).skillsMigration([], true);
@@ -227,18 +223,11 @@ test('sessions are stored by hash and older raw-id sessions are re-keyed', () =>
   } finally { db.close(); }
 });
 
-test('the legacy SSH worker audits each job outcome', async () => {
-  const { startDeploymentWorker } = await import('./deployment-worker.js');
-  const done = store.createDeployment('agent-1', 'admin');
-  const stop = startDeploymentWorker();
-  try {
-    for (let wait = 0; wait < 50 && !auditRows().some((row) => row.action === 'deployment.finished'); wait++) await new Promise((resolve) => setTimeout(resolve, 100));
-    const finished = auditRows().find((row) => row.action === 'deployment.finished');
-    assert.deepEqual([finished?.actor, finished?.subject], ['system', 'agent-1']);
-    assert.deepEqual(JSON.parse(finished!.details), { id: done, status: 'completed', result: 'timer_installed' });
-    const [record] = auditExportPage([{ id: 1, actor: 'system', action: 'deployment.finished', subject: 'agent-1', details: finished!.details, createdAt: new Date().toISOString(), magnusNodeId: null, agentRefs: [] }], 1).data;
-    assert.deepEqual([record?.action, record?.outcome, record?.actor.type], ['deployment.complete', 'success', 'system']);
-    const [failed] = auditExportPage([{ id: 2, actor: 'system', action: 'deployment.finished', subject: 'agent-1', details: JSON.stringify({ id: 'x', status: 'failed', result: 'exit_1' }), createdAt: new Date().toISOString(), magnusNodeId: null, agentRefs: [] }], 1).data;
-    assert.equal(failed?.outcome, 'failure');
-  } finally { await stop(); }
+test('historical worker results remain readable after retiring push delivery', () => {
+  for (const [status, expected] of [['completed', 'success'], ['failed', 'failure']] as const) {
+    const [record] = auditExportPage([{ id: 1, actor: 'system', action: 'deployment.finished', subject: 'agent-1',
+      details: JSON.stringify({ id: 'fixture', status, result: status === 'completed' ? 'timer_installed' : 'exit_1' }),
+      createdAt: new Date().toISOString(), magnusNodeId: null, agentRefs: [] }], 1).data;
+    assert.deepEqual([record?.action, record?.outcome, record?.actor.type], ['deployment.complete', expected, 'system']);
+  }
 });

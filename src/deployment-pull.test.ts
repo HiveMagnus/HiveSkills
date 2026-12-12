@@ -91,7 +91,7 @@ test('a linked registry without pull configured keeps the pull routes closed and
   for (const [path, method, body] of [['/v1/deployments/pending', 'GET'], ['/v1/deployments/00000000-0000-4000-8000-000000000000/result', 'POST', {}], ['/v1/targets/agent-1/posture', 'PUT', posture]] as const) {
     const answer = await call(path, { method, headers: await bearer(), ...(body ? { body } : {}) });
     assert.equal(answer.status, 409, path);
-    assert.equal(answer.body?.error?.code, 'executor_mode_push');
+    assert.equal(answer.body?.error?.code, 'executor_disabled');
   }
   assert.equal((await call('/admin/deployments/capabilities', { headers: admin })).body?.enabled, false);
   assert.equal((await call('/admin/deployments/agent-1', { method: 'POST', headers: admin })).status, 503);

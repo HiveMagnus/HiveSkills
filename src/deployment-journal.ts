@@ -95,23 +95,6 @@ export class DeploymentJournal {
     });
   }
 
-  /** Fail approvals that expired before dispatch, then claim the oldest approved job. */
-  claim() {
-    const now = this.iso();
-    this.db.prepare("UPDATE deployment_jobs SET status='failed',result='Approval expired before dispatch',updated_at=? WHERE status='queued' AND id IN (SELECT job_id FROM deployment_authorizations WHERE approval_expires_at<=?)")
-      .run(now, now);
-    return this.db.prepare("UPDATE deployment_jobs SET status='running',updated_at=? WHERE id=(SELECT j.id FROM deployment_jobs j JOIN deployment_authorizations a ON a.job_id=j.id WHERE j.status='queued' AND a.approved_at IS NOT NULL ORDER BY j.created_at LIMIT 1) RETURNING id,target,actor")
-      .get(this.iso());
-  }
-
-  /** Record a dispatched job's outcome; the first Magnus job id seen is kept. */
-  outcome(id: string, status: 'completed' | 'failed' | 'unknown', code: string, magnusJobId: string | null = null) {
-    this.transaction(() => {
-      this.db.prepare("UPDATE deployment_jobs SET status=?,result=?,updated_at=? WHERE id=? AND status IN ('running','unknown')").run(status, code, this.iso(), id);
-      this.db.prepare('UPDATE deployment_authorizations SET magnus_job_id=COALESCE(magnus_job_id,?) WHERE job_id=?').run(magnusJobId, id);
-    });
-  }
-
   /**
    * Pull mode: lease the next deployment to Magnus. An approved job is offered once for dispatch; a
    * job whose outcome is uncertain is offered for reconciliation, which must never replay it. A
@@ -137,7 +120,7 @@ export class DeploymentJournal {
         }
         this.db.prepare('UPDATE deployment_leases SET lease_id=NULL,lease_kind=NULL,lease_expires_at=NULL,reconcile_after=?,updated_at=? WHERE job_id=?').run(reconcileAfter, now, row.job_id);
       }
-      // Approvals that ran out in the queue: never offered, the job fails as in push mode; offered
+      // Approvals that ran out in the queue: never offered, the job fails; offered
       // before, Magnus may have admitted it, so it is reconciled instead.
       const lapsed = this.db.prepare("SELECT j.id,COALESCE(l.attempts,0) AS attempts FROM deployment_jobs j JOIN deployment_authorizations a ON a.job_id=j.id LEFT JOIN deployment_leases l ON l.job_id=j.id WHERE j.status='queued' AND a.approval_expires_at<=?").all(now) as Array<{ id: string; attempts: number }>;
       for (const row of lapsed) {
@@ -148,7 +131,7 @@ export class DeploymentJournal {
           this.db.prepare("UPDATE deployment_jobs SET status='failed',result='Approval expired before dispatch',updated_at=? WHERE id=?").run(now, row.id);
         }
       }
-      // A target disabled after approval: a job never offered fails, as the push worker fails it; one
+      // A target disabled after approval: a job never offered fails; one
       // offered before may have been admitted, so it is reconciled. Reconciliation only observes, so
       // it is still offered for a disabled target.
       const disabled = this.db.prepare("SELECT j.id,COALESCE(l.attempts,0) AS attempts FROM deployment_jobs j JOIN deployment_authorizations a ON a.job_id=j.id LEFT JOIN deployment_leases l ON l.job_id=j.id WHERE j.status='queued' AND a.approved_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM deployment_targets t WHERE t.name=j.target AND t.enabled=1)").all() as Array<{ id: string; attempts: number }>;
@@ -199,7 +182,7 @@ export class DeploymentJournal {
    * with the same content (a lost answer) is accepted again without change; any other report
    * without the current lease is refused. `completed`, `failed` and `not_admitted` settle the job;
    * `running` leaves it uncertain and offers it for reconciliation again shortly; `unknown` leaves
-   * it to an operator's reconcile, as in push mode.
+   * it to an operator's reconcile.
    */
   recordPulledResult(id: string, report: PulledResult): { job: ReturnType<DeploymentJournal['get']>; repeated: boolean } {
     return this.transaction(() => {
@@ -253,10 +236,5 @@ export class DeploymentJournal {
   posture(target: string): Record<string, unknown> | undefined {
     const row = this.db.prepare('SELECT posture_json,received_at FROM target_postures WHERE target=?').get(target) as { posture_json: string; received_at: string } | undefined;
     return row ? { ...(JSON.parse(row.posture_json) as Record<string, unknown>), receivedAt: row.received_at } : undefined;
-  }
-
-  /** A job left running by a stopped process may have started: mark it for reconciliation, never replay. */
-  recover() {
-    this.db.prepare("UPDATE deployment_jobs SET status='unknown',result='Interrupted operation; reconcile original Magnus job without replay',updated_at=? WHERE status='running'").run(this.iso());
   }
 }

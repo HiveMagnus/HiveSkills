@@ -1,26 +1,16 @@
-/**
- * Who moves approved deployments to Magnus.
- *
- * `push` (the default): HiveSkills' worker claims an approved job and POSTs it to Magnus
- * (`HIVE_SKILLS_MAGNUS_EXECUTOR_JSON`), as before. `pull` (suite v4 Agent servers): HiveSkills makes
- * no call to Magnus. Magnus leases pending work from `GET /v1/deployments/pending`, reports each
- * outcome to `POST /v1/deployments/:id/result` and target readiness to
- * `PUT /v1/targets/:target/posture`, with an Oathweave service token that holds
- * `hiveskills:deployments:execute` for this registry's audience.
- */
 import { audienceServerId, oathweaveAudience } from './identity.js';
 
-export type ExecutorMode = 'push' | 'pull';
+export type ExecutorMode = 'disabled' | 'pull';
 
 /** The permission Magnus's service token needs on the pull routes. */
 export const DEPLOYMENT_EXECUTE_PERMISSION = 'hiveskills:deployments:execute';
 
-/** `HIVE_SKILLS_EXECUTOR_MODE`: push (unset or blank) or pull. */
+/** `HIVE_SKILLS_EXECUTOR_MODE`: disabled (unset or blank) or pull. */
 export function parseExecutorMode(raw: string | undefined): ExecutorMode {
   const value = raw?.trim();
-  if (!value || value === 'push') return 'push';
+  if (!value || value === 'disabled') return 'disabled';
   if (value === 'pull') return 'pull';
-  throw new Error('HIVE_SKILLS_EXECUTOR_MODE must be push or pull');
+  throw new Error('HIVE_SKILLS_EXECUTOR_MODE must be disabled or pull. Push delivery was retired. Configure Magnus pull delivery');
 }
 
 export const PULL_LEASE_DEFAULT_SECONDS = 180;
@@ -44,12 +34,12 @@ export function parsePullLeaseSeconds(raw: string | undefined): number {
  */
 export function checkExecutorSettings(env: NodeJS.ProcessEnv): void {
   const mode = parseExecutorMode(env.HIVE_SKILLS_EXECUTOR_MODE);
-  // Pull-only settings are not read in push mode, so they cannot stop a push-mode start.
+  if (env.HIVE_SKILLS_MAGNUS_EXECUTOR_JSON?.trim())
+    throw new Error('HIVE_SKILLS_MAGNUS_EXECUTOR_JSON must be unset. Configure Magnus to pull approved deployments.');
+  if (env.HIVE_SKILLS_DEPLOY_SCRIPT?.trim() || env.HIVE_SKILLS_DEPLOYMENT_WORKER_ENABLED === 'true')
+    throw new Error('Remove the legacy deployment worker settings. This registry cannot run host scripts.');
   if (mode !== 'pull') return;
   parsePullLeaseSeconds(env.HIVE_SKILLS_PULL_LEASE_SECONDS);
-  if (env.HIVE_SKILLS_MAGNUS_EXECUTOR_JSON?.trim()) {
-    throw new Error('HIVE_SKILLS_MAGNUS_EXECUTOR_JSON must be unset when HIVE_SKILLS_EXECUTOR_MODE=pull: Magnus pulls deployments, HiveSkills never calls it');
-  }
   if (!env.OATHWEAVE_ISSUER?.trim() || !env.OATHWEAVE_JWKS_URL?.trim() || !env.OATHWEAVE_USERINFO_URL?.trim()) {
     throw new Error('HIVE_SKILLS_EXECUTOR_MODE=pull needs OATHWEAVE_ISSUER, OATHWEAVE_JWKS_URL and OATHWEAVE_USERINFO_URL: Magnus authenticates with an Oathweave service token');
   }
