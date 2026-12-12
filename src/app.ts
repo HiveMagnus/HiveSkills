@@ -22,7 +22,6 @@ import { config } from './config.js';
 import { persistArchive, assertSkillId, removeArchive } from './archive.js';
 import { createAdminAuthenticator, createSession, readAuth, removeSession, sessionCookie, validUsername } from './auth.js';
 import { store, deploymentJournal, ReleaseRefusedError, RevocationSequenceError } from './db.js';
-import { requireMagnusExecutor, executeMagnusJob, journalStatus, magnusExecutorEnabled } from './magnus-deployment.js';
 import { DEPLOYMENT_EXECUTE_PERMISSION, PULL_REGISTRY_ID_PATTERN, executorMode, pullLeaseMs, pullRegistryId } from './executor-mode.js';
 import { type Publication } from './deployment-journal.js';
 import { z } from 'zod';
@@ -99,11 +98,11 @@ const requireAuth = (admin = false): MiddlewareHandler<{ Variables: Variables }>
     const isAdmin = linkedServer ? identity.permissions.includes('hiveskills:admin') && (!mapped || config.adminUsers.has(username))
       : config.adminUsers.has(username);
     if(admin && !isAdmin)throw new HTTPException(403,{message:'Local administrator access is required'});
-    // Browser deployment writes need the Magnus job adapter, and an approval needs a sign-in from
+    // Browser deployment writes need the Magnus pull executor, and an approval needs a sign-in from
     // the last five minutes (with up to 30 seconds of clock skew into the future).
     if (c.req.method !== 'GET' && c.req.path.startsWith('/admin/deployments')) {
-      if (!magnusExecutorEnabled()) {
-        throw new HiveError('deployment_adapter_unavailable', 'Skill execution requires the Magnus job adapter', { status: 503 });
+      if (executorMode() !== 'pull') {
+        throw new HiveError('deployment_adapter_unavailable', 'Skill execution requires the Magnus pull executor', { status: 503 });
       }
       if (c.req.path.endsWith('/approve')) {
         const authenticatedAt = identity.authTime === undefined ? undefined : identity.authTime * 1000;
@@ -759,7 +758,7 @@ app.post('/admin/targets/:target/enroll', requireAuth(true), async (c) => {
 });
 
 app.get('/admin/deployments/capabilities', requireAuth(true), (c) => {
-  const enabled = magnusExecutorEnabled();
+  const enabled = executorMode() === 'pull';
   return c.json({
     enabled,
     executor: 'magnus',
@@ -774,34 +773,27 @@ app.post('/admin/deployments/:target', requireAuth(true), (c) => {
   const target = store.getTarget(c.req.param('target'));
   if (!target) throw new HTTPException(404, { message: 'Deployment target not found or disabled' });
   const actor = c.get('auth').username;
-  // Suite deployments always use the owned, approved Magnus operation (pushed, or pulled by Magnus).
-  // The standalone native console retains its historical recovery route when neither is set.
-  if (magnusExecutorEnabled()) {
-    requireMagnusExecutor();
-    const policy = store.targetPolicy(target.name);
-    if (!policy) throw new HTTPException(409, { message: 'Enroll the native target before preparing its deployment' });
-    // The exact publication the approver sees and Magnus executes: the target's channel and allowlist,
-    // without Hermes-version filtering (the bridge checks compatibility on the host).
-    const manifest: Publication = {
-      schemaVersion: 1,
-      channel: policy.channel,
-      skills: store.activeManifest(policy.channel, policy.skills, undefined, false).map(({ release, ...skill }) => ({
-        slug: skill.slug,
-        name: skill.name,
-        version: release.version,
-        sha256: release.sha256,
-        compatibility: { minHermesVersion: release.minHermesVersion ?? null, maxHermesVersion: release.maxHermesVersion ?? null },
-        archiveUrl: archiveUrl(skill.slug, release, policy.channel),
-      })),
-    };
-    const job = deploymentJournal.preview(target.name, actor, manifest);
-    store.audit(actor, 'deployment.prepared', target.name, { id: job.id, publicationSha256: job.publication_sha256 });
-    c.header('Cache-Control', 'no-store');
-    return c.json(job, 201);
-  }
-  const id = store.createDeployment(target.name, actor);
-  store.audit(actor, 'deployment.queued', target.name, { id });
-  return c.json({ id, status: 'queued', target: target.name }, 202);
+  if (executorMode() !== 'pull') throw new HTTPException(503, { message: 'Configure Magnus pull delivery before deploying' });
+  const policy = store.targetPolicy(target.name);
+  if (!policy) throw new HTTPException(409, { message: 'Enroll the native target before preparing its deployment' });
+  // The exact publication the approver sees and Magnus executes: the target's channel and allowlist,
+  // without Hermes-version filtering (the bridge checks compatibility on the host).
+  const manifest: Publication = {
+    schemaVersion: 1,
+    channel: policy.channel,
+    skills: store.activeManifest(policy.channel, policy.skills, undefined, false).map(({ release, ...skill }) => ({
+      slug: skill.slug,
+      name: skill.name,
+      version: release.version,
+      sha256: release.sha256,
+      compatibility: { minHermesVersion: release.minHermesVersion ?? null, maxHermesVersion: release.maxHermesVersion ?? null },
+      archiveUrl: archiveUrl(skill.slug, release, policy.channel),
+    })),
+  };
+  const job = deploymentJournal.preview(target.name, actor, manifest);
+  store.audit(actor, 'deployment.prepared', target.name, { id: job.id, publicationSha256: job.publication_sha256 });
+  c.header('Cache-Control', 'no-store');
+  return c.json(job, 201);
 });
 
 app.get('/admin/deployments/jobs/:id', requireAuth(true), (c) => {
@@ -812,11 +804,11 @@ app.get('/admin/deployments/jobs/:id', requireAuth(true), (c) => {
 const DeploymentApprovalBody = z.object({ publicationSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 
 // One-use approval of the exact publication the approver previewed (same actor, same digest, before
-// it expires). The worker dispatches it to Magnus afterwards.
+// it expires). Magnus leases the approved job.
 app.post('/admin/deployments/jobs/:id/approve', requireAuth(true), async (c) => {
   const parsed = DeploymentApprovalBody.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw new HTTPException(400, { message: 'Exact publication digest is required' });
-  requireMagnusExecutor();
+  if (executorMode() !== 'pull') throw new HTTPException(503, { message: 'Configure Magnus pull delivery before deploying' });
   const id = c.req.param('id');
   const actor = c.get('auth').username;
   if (!store.getTarget(String(deploymentJournal.get(id).target))) throw new HTTPException(409, { message: 'Target was disabled before approval' });
@@ -825,31 +817,20 @@ app.post('/admin/deployments/jobs/:id/approve', requireAuth(true), async (c) => 
   return c.json(job, 202);
 });
 
-// Ask Magnus for the outcome of a dispatch whose result is uncertain, without replaying it. In pull
-// mode the job is offered to Magnus for reconciliation on its next pull instead (202).
+// Offer uncertain work for reconciliation without replaying the deployment.
 app.post('/admin/deployments/jobs/:id/reconcile', requireAuth(true), async (c) => {
-  requireMagnusExecutor();
+  if (executorMode() !== 'pull') throw new HTTPException(503, { message: 'Configure Magnus pull delivery before deploying' });
   const id = c.req.param('id');
-  if (executorMode() === 'pull') {
-    const job = deploymentJournal.requestReconcile(id);
-    store.audit(c.get('auth').username, 'deployment.reconcile_requested', String(job.target), { id });
-    return c.json(job, 202);
-  }
-  const job = deploymentJournal.get(id);
-  if (!['running', 'unknown'].includes(String(job.status))) {
-    throw new HTTPException(409, { message: 'Only an existing uncertain dispatch can be reconciled' });
-  }
-  const reply = await executeMagnusJob(id, true);
-  deploymentJournal.outcome(id, journalStatus(reply.status), reply.result, reply.jobId);
-  store.audit(c.get('auth').username, 'deployment.reconciled', String(job.target), { id, status: reply.status });
-  return c.json(deploymentJournal.get(id));
+  const job = deploymentJournal.requestReconcile(id);
+  store.audit(c.get('auth').username, 'deployment.reconcile_requested', String(job.target), { id });
+  return c.json(job, 202);
 });
 
 // Pull mode (HIVE_SKILLS_EXECUTOR_MODE=pull): Magnus fetches approved work and reports back, so this
 // registry never calls Magnus. Only an Oathweave service token for this registry's audience that
-// holds hiveskills:deployments:execute is accepted. In push mode these routes answer 409.
+// holds hiveskills:deployments:execute is accepted. When disabled these routes answer 409.
 const requireDeploymentExecutor: MiddlewareHandler<{ Variables: Variables }> = async (c, next): Promise<void> => {
-  if (executorMode() !== 'pull') throw new HiveError('executor_mode_push', 'This registry pushes deployments to Magnus (HIVE_SKILLS_EXECUTOR_MODE=push)', { status: 409 });
+  if (executorMode() !== 'pull') throw new HiveError('executor_disabled', 'Enable authenticated pull delivery on this registry', { status: 409 });
   const authorization = c.req.header('authorization');
   if (!verifyIdentity || !authorization?.startsWith('Bearer ')) throw new HTTPException(401, { message: 'An Oathweave service token is required' });
   let service;
@@ -872,7 +853,7 @@ const PulledResultBody = z.object({
 
 const targetSlug = z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/);
 const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/);
-/** The readiness Magnus serves at GET /api/v1/hiveskills/targets/:target in push mode. */
+/** Latest readiness reported by Magnus. */
 const TargetPostureBody = z.object({
   registryId: z.string().regex(PULL_REGISTRY_ID_PATTERN),
   target: targetSlug,

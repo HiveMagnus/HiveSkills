@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { DeploymentTarget } from './types.js';
-import { bundledDeployScript } from './paths.js';
 import { parseHiveXuiUrl } from './hivexui-stub.js';
 import { parseTrustedProxies } from './login-throttle.js';
 import { parsePublisherKeys } from '../scripts/archive-utils.mjs';
@@ -82,7 +81,6 @@ export const config = {
   pamService: process.env.HIVE_SKILLS_PAM_SERVICE ?? 'hive-skills',
   tlsKeyFile: process.env.HIVE_SKILLS_TLS_KEY_FILE,
   tlsCertFile: process.env.HIVE_SKILLS_TLS_CERT_FILE,
-  deployScript: process.env.HIVE_SKILLS_DEPLOY_SCRIPT ?? bundledDeployScript,
   targets: parseTargets(process.env.HIVE_SKILLS_TARGETS),
   /** HiveXUI address; retired UI paths redirect here when set, otherwise serve a stub page. */
   hivexuiUrl: parseHiveXuiUrl(process.env.HIVEXUI_URL),
@@ -104,7 +102,7 @@ export const config = {
   requireEnrolledTarget: parseRequireEnrolledTarget(process.env.HIVE_SKILLS_REQUIRE_ENROLLED_TARGET),
   /** Opt-in canary promotion and rollback (src/rollout.ts). */
   rollout: parseRolloutPolicyEnv(process.env),
-  /** push (default): the worker calls Magnus. pull: Magnus leases work from this registry. */
+  /** Only Magnus can lease work, and only when pull is configured. */
   executorMode: parseExecutorMode(process.env.HIVE_SKILLS_EXECUTOR_MODE),
 } as const;
 

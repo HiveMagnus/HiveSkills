@@ -120,17 +120,7 @@ export const store = {
     const missingArchives = [...store.activeManifest('stable'), ...store.activeManifest('canary')].filter(({ release }) => !existsSync(release.archivePath)).length;
     return { ready: missingArchives === 0, missingArchives };
   },
-  createDeployment: (target: string, actor: string) => {
-    const existing = db.prepare("SELECT id FROM deployment_jobs WHERE target=? AND status IN ('queued','running')").get(target) as { id: string } | undefined;
-    if (existing) return existing.id;
-    const id = randomUUID(); db.prepare("INSERT INTO deployment_jobs VALUES (?,?,?,'queued',NULL,?,?)").run(id, target, actor, now(), now()); return id;
-  },
   listDeployments: () => db.prepare('SELECT * FROM deployment_jobs ORDER BY created_at DESC LIMIT 100').all(),
-  recoverDeployments: () => db.prepare("UPDATE deployment_jobs SET status='unknown',result='Interrupted legacy execution; manual outcome review required',updated_at=? WHERE status='running'").run(now()),
-  claimDeployment: (): { id: string; target: string } | undefined => {
-    return db.prepare("UPDATE deployment_jobs SET status='running',updated_at=? WHERE id=(SELECT id FROM deployment_jobs WHERE status='queued' AND id NOT IN (SELECT job_id FROM deployment_authorizations) ORDER BY created_at LIMIT 1) RETURNING id,target").get(now()) as { id: string; target: string } | undefined;
-  },
-  finishDeployment: (id: string, ok: boolean, code: string) => db.prepare('UPDATE deployment_jobs SET status=?,result=?,updated_at=? WHERE id=?').run(ok ? 'completed' : 'failed', code, now(), id),
   listSkills: (): Skill[] => (db.prepare('SELECT * FROM skills WHERE enabled = 1 ORDER BY name').all() as SkillRow[]).map(mapSkill),
   listAllSkills: (): Skill[] => (db.prepare('SELECT * FROM skills ORDER BY name').all() as SkillRow[]).map(mapSkill),
   getSkill: (slug: string): Skill | undefined => { const row = db.prepare('SELECT * FROM skills WHERE slug = ?').get(slug) as SkillRow | undefined; return row && mapSkill(row); },

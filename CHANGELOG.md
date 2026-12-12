@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-12
+
+- Magnus now pulls approved deployments on linked servers. Standalone installations
+  keep serving skill archives with deployment execution disabled by default.
+- Retire push delivery and the local SSH worker. Reconcile uncertain jobs before
+  upgrading. Remove HIVE_SKILLS_MAGNUS_EXECUTOR_JSON, HIVE_SKILLS_DEPLOY_SCRIPT
+  and forced worker activation. Configure pull with a scoped service grant to
+  resume deployment. The existing journal and audit history are retained.
+
 - The README and AGENTS.md name the published image, `ghcr.io/hivemagnus/hiveskills`.
 
 ## [1.14.0] - 2026-12-10
