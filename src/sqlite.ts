@@ -14,3 +14,16 @@ export class DatabaseSync extends NativeDatabase {
     } catch (error) { this.close(); throw error; }
   }
 }
+
+/** Run `work` in one write transaction (`BEGIN IMMEDIATE`); a throw rolls everything back. */
+export function immediateTransaction<T>(db: Pick<DatabaseSync, 'exec'>, work: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}

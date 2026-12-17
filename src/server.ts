@@ -15,7 +15,7 @@ let closing = false;
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {
   if (closing) return;
   closing = true;
-  void Promise.all([new Promise<void>((done) => server.close(() => done()))]).then(() => process.exit(0));
+  server.close(() => process.exit(0));
 });
 
 (await import('./release/runtime.js')).startUpdateChecks(JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')).version);

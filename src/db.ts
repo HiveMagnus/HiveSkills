@@ -1,6 +1,7 @@
-import { createHash, randomUUID, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { DatabaseSync } from './sqlite.js';
+import { sha256Hex } from '@hivemagnus/hive-common/secrets';
+import { DatabaseSync, immediateTransaction } from './sqlite.js';
 import { DeploymentJournal } from './deployment-journal.js';
 import { config } from './config.js';
 import { compatibleVersion } from './compatibility.js';
@@ -16,7 +17,6 @@ import { logKey, signEntry, signHead } from './transparency.js';
 if (!existsSync(config.databasePath)) throw new Error('Skills database is missing; run hive-skills migrate before opening storage');
 const db = new DatabaseSync(config.databasePath, { enableForeignKeyConstraints: true });
 initializeTransparencyProjection(db);
-const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 /** The format of every session id this registry has issued: `randomBytes(32).toString('base64url')`. */
 const ISSUED_SESSION_ID = /^[A-Za-z0-9_-]{43}$/;
 
@@ -25,18 +25,18 @@ type ReleaseRow = { skill_slug: string; version: string; sha256: string; archive
 type SessionRow = { id: string; username: string; expires_at: string };
 type TargetRow = { name: string; host: string; username: string; enabled: number };
 type ListedTargetRow = TargetRow & { magnus_node_id: string | null; agent_refs_json: string | null };
+type PolicyRow = { channel: string; skills_json: string | null };
+/** A target's channel and skill allowlist; no allowlist means every skill. */
+type TargetPolicy = { channel: string; skills: string[] | undefined };
+const mapPolicy = (row: PolicyRow): TargetPolicy => ({ channel: row.channel, skills: row.skills_json ? JSON.parse(row.skills_json) as string[] : undefined });
 const now = (): string => new Date().toISOString();
 type AdvisoryRow = { version: string; level: ReleaseAdvisory['level']; reason: string; created_at: string };
 const mapAdvisory = (row: AdvisoryRow): ReleaseAdvisory => ({ level: row.level, reason: row.reason, since: row.created_at });
 const mapSkill = (row: SkillRow): Skill => ({ slug: row.slug, name: row.name, description: row.description, homepage: row.homepage, enabled: row.enabled === 1, createdAt: row.created_at, updatedAt: row.updated_at });
 const mapRelease = (row: ReleaseRow): Release => ({ skillSlug: row.skill_slug, version: row.version, sha256: row.sha256, archivePath: row.archive_path, notes: row.notes, minHermesVersion: row.min_hermes_version, maxHermesVersion: row.max_hermes_version, createdAt: row.created_at });
 
-const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
 /** Run `work` in one write transaction; a throw rolls everything back. */
-const transaction = <T>(work: () => T): T => {
-  db.exec('BEGIN IMMEDIATE');
-  try { const result = work(); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; }
-};
+const transaction = <T>(work: () => T): T => immediateTransaction(db, work);
 /**
  * Append one transparency log entry, linked to the previous one and signed with the log key. Callers
  * hold the write transaction that also stores what the entry records, so both land or neither does.
@@ -73,6 +73,7 @@ const signerPublicKey = (slug: string, version: string): string | undefined => {
 type RevocationRow = { sequence: number; payload: string; payload_sha256: string; key_id: string; signature: string; actor: string; created_at: string };
 /** The stored revocation list with the highest sequence, as served. */
 export type StoredRevocations = { sequence: number; payload: string; payloadSha256: string; signature: ReleaseSignature; actor: string; publishedAt: string };
+const mapRevocations = (row: RevocationRow): StoredRevocations => ({ sequence: row.sequence, payload: row.payload, payloadSha256: row.payload_sha256, signature: { keyId: row.key_id, value: row.signature }, actor: row.actor, publishedAt: row.created_at });
 let parsedRevocations: { sequence: number; list: RevocationList } | undefined;
 /** A later revocation list arrived while this one was being published. */
 export class RevocationSequenceError extends Error {}
@@ -216,7 +217,7 @@ export const store = {
   /** The current (highest sequence) signed revocation list, as stored, or null before the first. */
   storedRevocations: (): StoredRevocations | null => {
     const row = db.prepare('SELECT * FROM revocation_lists ORDER BY sequence DESC LIMIT 1').get() as RevocationRow | undefined;
-    return row ? { sequence: row.sequence, payload: row.payload, payloadSha256: row.payload_sha256, signature: { keyId: row.key_id, value: row.signature }, actor: row.actor, publishedAt: row.created_at } : null;
+    return row ? mapRevocations(row) : null;
   },
   /** The current revocation list, parsed (cached per sequence), or null before the first. */
   revocations: (): RevocationList | null => currentRevocations(),
@@ -227,7 +228,7 @@ export const store = {
   /** A stored revocation list by sequence, as served, or null. */
   storedRevocationList: (sequence: number): StoredRevocations | null => {
     const row = db.prepare('SELECT * FROM revocation_lists WHERE sequence=?').get(sequence) as RevocationRow | undefined;
-    return row ? { sequence: row.sequence, payload: row.payload, payloadSha256: row.payload_sha256, signature: { keyId: row.key_id, value: row.signature }, actor: row.actor, publishedAt: row.created_at } : null;
+    return row ? mapRevocations(row) : null;
   },
   /**
    * Store a verified revocation list whose sequence is above the current one, log it (its digest and
@@ -238,7 +239,7 @@ export const store = {
   publishRevocations: (envelope: { payload: string; signature: ReleaseSignature }, list: RevocationList, actor: string): Array<{ slug: string; version: string; channel: string }> => transaction(() => {
     const current = db.prepare('SELECT MAX(sequence) AS sequence FROM revocation_lists').get() as { sequence: number | null };
     if (current.sequence !== null && list.sequence <= current.sequence) throw new RevocationSequenceError(`Revocation list sequence must be above ${current.sequence}`);
-    const payloadSha256 = sha256(envelope.payload);
+    const payloadSha256 = sha256Hex(envelope.payload);
     db.prepare('INSERT INTO revocation_lists VALUES (?,?,?,?,?,?,?)').run(list.sequence, envelope.payload, payloadSha256, envelope.signature.keyId, envelope.signature.value, actor, now());
     appendLog('revocations.published', { sequence: list.sequence, payloadSha256, signature: { keyId: envelope.signature.keyId, value: envelope.signature.value } });
     const withdrawn = withdrawRevoked(list);
@@ -323,8 +324,9 @@ export const store = {
       const key = `${row.skill_slug}@${row.version}`;
       channels.set(key, [...(channels.get(key) ?? []), row.channel]);
     }
-    return (db.prepare('SELECT r.skill_slug,r.version,r.sha256,r.created_at,s.key_id,s.signature FROM releases r LEFT JOIN release_signatures s ON s.skill_slug=r.skill_slug AND s.version=r.version ORDER BY r.created_at DESC,r.skill_slug,r.version LIMIT ?').all(limit) as Array<{ skill_slug: string; version: string; sha256: string; created_at: string; key_id: string | null; signature: string | null }>)
-      .map((row) => ({ slug: row.skill_slug, version: row.version, sha256: row.sha256, createdAt: row.created_at, signature: row.key_id && row.signature ? { keyId: row.key_id, value: row.signature } : null, signerPublicKey: row.key_id ? signerPublicKey(row.skill_slug, row.version) : undefined, channels: channels.get(`${row.skill_slug}@${row.version}`) ?? [] }));
+    // The recorded signer comes with each row (as `signerPublicKey` reads it), not one query per release.
+    return (db.prepare('SELECT r.skill_slug,r.version,r.sha256,r.created_at,s.key_id,s.signature,k.public_key FROM releases r LEFT JOIN release_signatures s ON s.skill_slug=r.skill_slug AND s.version=r.version LEFT JOIN release_signature_keys k ON k.skill_slug=r.skill_slug AND k.version=r.version ORDER BY r.created_at DESC,r.skill_slug,r.version LIMIT ?').all(limit) as Array<{ skill_slug: string; version: string; sha256: string; created_at: string; key_id: string | null; signature: string | null; public_key: string | null }>)
+      .map((row) => ({ slug: row.skill_slug, version: row.version, sha256: row.sha256, createdAt: row.created_at, signature: row.key_id && row.signature ? { keyId: row.key_id, value: row.signature } : null, signerPublicKey: row.key_id ? row.public_key ?? pinnedPublicKey(row.key_id) : undefined, channels: channels.get(`${row.skill_slug}@${row.version}`) ?? [] }));
   },
   releaseCount: (): number => (db.prepare('SELECT COUNT(*) AS count FROM releases').get() as { count: number }).count,
   releaseAdvisory: (slug: string, version: string): ReleaseAdvisory | null => {
@@ -340,25 +342,28 @@ export const store = {
   listAudit: (limit: number, before: number) => db.prepare('SELECT id,actor,action,subject,details,created_at FROM audit_log WHERE id<? ORDER BY id DESC LIMIT ?').all(before,limit),
   enrollTarget: (target: string, channel: string, skills: string[] | null): string => {
     const token = randomBytes(32).toString('base64url');
-    db.prepare('INSERT INTO target_policies VALUES (?,?,?,?,NULL,?) ON CONFLICT(target) DO UPDATE SET channel=excluded.channel,token_hash=excluded.token_hash,skills_json=excluded.skills_json,updated_at=excluded.updated_at').run(target, channel, tokenHash(token), skills ? JSON.stringify(skills) : null, now());
+    db.prepare('INSERT INTO target_policies VALUES (?,?,?,?,NULL,?) ON CONFLICT(target) DO UPDATE SET channel=excluded.channel,token_hash=excluded.token_hash,skills_json=excluded.skills_json,updated_at=excluded.updated_at').run(target, channel, sha256Hex(token), skills ? JSON.stringify(skills) : null, now());
     return token;
   },
-  targetPolicy: (target: string) => {const row=db.prepare('SELECT channel,skills_json FROM target_policies WHERE target=?').get(target) as {channel:string;skills_json:string|null}|undefined;return row?{channel:row.channel,skills:row.skills_json?JSON.parse(row.skills_json) as string[]:undefined}:null;},
-  authenticateTarget: (target: string, token: string) => {
+  targetPolicy: (target: string): TargetPolicy | null => {
+    const row = db.prepare('SELECT channel,skills_json FROM target_policies WHERE target=?').get(target) as PolicyRow | undefined;
+    return row ? mapPolicy(row) : null;
+  },
+  authenticateTarget: (target: string, token: string): TargetPolicy | null => {
     if (!store.getTarget(target)) return null;
-    const policy = db.prepare('SELECT channel,skills_json FROM target_policies WHERE target=? AND token_hash=?').get(target, tokenHash(token)) as { channel: string; skills_json: string | null } | undefined;
-    return policy ? { channel: policy.channel, skills: policy.skills_json ? JSON.parse(policy.skills_json) as string[] : undefined } : null;
+    const row = db.prepare('SELECT channel,skills_json FROM target_policies WHERE target=? AND token_hash=?').get(target, sha256Hex(token)) as PolicyRow | undefined;
+    return row ? mapPolicy(row) : null;
   },
   recordReceipt: (target: string, receipt: unknown) => db.prepare('UPDATE target_policies SET receipt_json=?,updated_at=? WHERE target=?').run(JSON.stringify(receipt), now(), target),
   listReceipts: (targetId?: string) => targetId === undefined
     ? db.prepare('SELECT target,channel,skills_json,receipt_json,updated_at FROM target_policies').all()
     : db.prepare('SELECT target,channel,skills_json,receipt_json,updated_at FROM target_policies WHERE target=?').all(targetId),
   // Sessions are stored by the SHA-256 of their id, so a copy of the database holds no usable session.
-  createSession: (session: Session): void => { db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(tokenHash(session.id), session.username, session.expiresAt, now()); },
+  createSession: (session: Session): void => { db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(sha256Hex(session.id), session.username, session.expiresAt, now()); },
   /** The session for a cookie's id. Its `id` is the stored key that `deleteSession` takes. */
   getSession: (id: string): Session | undefined => {
     db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now());
-    const key = tokenHash(id);
+    const key = sha256Hex(id);
     let row = db.prepare('SELECT id, username, expires_at FROM sessions WHERE id=?').get(key) as SessionRow | undefined;
     // A session created before ids were hashed is re-keyed on first use, so it stays signed in. Only
     // an id in the issued format (32 random bytes, base64url) can be one, never a stored 64-hex hash.
@@ -387,14 +392,12 @@ export const store = {
   /** An undefined binding keeps the stored fleet binding; null clears it. */
   saveTarget: (target: DeploymentTarget, binding?: TargetBinding | null): void => {
     const prior = db.prepare('SELECT * FROM deployment_targets WHERE name=?').get(target.name) as TargetRow | undefined;
-    db.exec('BEGIN IMMEDIATE');
-    try {
+    transaction(() => {
       if (prior && (prior.host !== target.host || prior.username !== target.username || !target.enabled)) db.prepare('DELETE FROM target_policies WHERE target=?').run(target.name);
       db.prepare('INSERT INTO deployment_targets VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET host=excluded.host,username=excluded.username,enabled=excluded.enabled').run(target.name, target.host, target.username, Number(target.enabled));
       if (binding === null) db.prepare('DELETE FROM target_agent_links WHERE target=?').run(target.name);
       else if (binding) db.prepare('INSERT INTO target_agent_links VALUES (?,?,?,?) ON CONFLICT(target) DO UPDATE SET magnus_node_id=excluded.magnus_node_id,agent_refs_json=excluded.agent_refs_json,updated_at=excluded.updated_at').run(target.name, binding.magnusNodeId, JSON.stringify(binding.agentRefs), now());
-      db.exec('COMMIT');
-    } catch (error) { db.exec('ROLLBACK'); throw error; }
+    });
   },
   seedTarget: (target: DeploymentTarget): void => { db.prepare('INSERT OR IGNORE INTO deployment_targets VALUES (?, ?, ?, ?)').run(target.name, target.host, target.username, Number(target.enabled)); },
   getTarget: (name: string): DeploymentTarget | undefined => { const row = db.prepare('SELECT * FROM deployment_targets WHERE name=? AND enabled=1').get(name) as TargetRow | undefined; return row && { name: row.name, host: row.host, username: row.username, enabled: row.enabled === 1 }; },

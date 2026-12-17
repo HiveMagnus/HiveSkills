@@ -47,6 +47,6 @@ switching an existing standalone installation from OS-account sign-in, rehearse 
 restore and check permissions, native clients and the HiveXUI workflows; a passing
 unit suite alone is not enough.
 
-Browser-authorized deployment mutations remain unavailable until a Magnus job
-adapter is configured. They cannot fall through to the retained native SSH worker.
+Browser-authorized deployment mutations remain unavailable until Magnus pull
+delivery is configured (`HIVE_SKILLS_EXECUTOR_MODE=pull`). The SSH worker is retired.
 Registry reads, immutable archives and assignments keep their product-owned APIs.

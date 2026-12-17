@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { DatabaseSync } from './sqlite.js';
+import { DatabaseSync, immediateTransaction } from './sqlite.js';
 import { HTTPException } from 'hono/http-exception';
 
 export type Publication = { schemaVersion: 1; channel: string; skills: Array<Record<string, unknown>> };
@@ -46,15 +46,7 @@ export class DeploymentJournal {
   }
 
   private transaction<T>(work: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      const value = work();
-      this.db.exec('COMMIT');
-      return value;
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
+    return immediateTransaction(this.db, work);
   }
 
   /** Record the exact publication awaiting its actor's approval. */

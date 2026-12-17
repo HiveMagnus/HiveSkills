@@ -7,7 +7,6 @@ import type { z } from 'zod';
 export type HiveAuditRecordValue = z.infer<typeof HiveAuditRecord>;
 /** Service tokens need this permission; registry administrators are accepted as well. */
 export const AUDIT_READ_PERMISSION = 'hiveskills:audit:read';
-export const AUDIT_EXPORT_PATH = '/v1/audit/export';
 export const AUDIT_EXPORT_DEFAULT_LIMIT = 100;
 export const AUDIT_EXPORT_MAX_LIMIT = 200;
 const PRODUCT = 'hiveskills';

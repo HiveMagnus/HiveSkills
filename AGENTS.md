@@ -27,7 +27,7 @@ consumers use the public contracts in `docs/browser-contracts.ts`, never backend
 | `src/app.ts` | Hono app: every HTTP route |
 | `src/cli.ts`, `src/server.ts`, `src/config.ts`, `src/env-schema.ts` | CLI entry point (`start`, `seed`, `check`, `env-schema`, `migrate`, `upgrade`, `rollback`), TLS server, configuration |
 | `src/identity.ts`, `src/auth.ts`, `src/account-links.ts` | Oathweave verification (audience `hiveskills`), PAM sessions, identity links |
-| `src/magnus-deployment.ts`, `src/deployment-*.ts` | Approved deployments through Magnus, the durable job journal, the legacy SSH worker |
+| `src/deployment-journal.ts`, `src/executor-mode.ts` | Approved deployments Magnus pulls: the durable job journal, leases and reported target readiness |
 | `src/hive-events.ts`, `src/audit-export.ts` | HiveEvent v1 feed and HiveAuditRecord v1 export |
 | `src/browser-contracts.ts` | Zod request schemas shared with the browser export |
 | `src/migrations/`, `src/schema.ts`, `src/db.ts` | SQLite schema and migrations (immutable history) |
@@ -70,8 +70,8 @@ commit the updated snapshots. `tooling/release` has its own tests
 
 - Strict TypeScript and runtime validation at every API boundary. Security behaviour needs a
   regression test.
-- Keep existing compatibility paths (the legacy SSH deployment route, PAM sign-in, the historical
-  `./.env` lookup) unless a change says why they go.
+- Keep existing compatibility paths (PAM sign-in, the historical `./.env` lookup) unless a change
+  says why they go.
 - Database migrations are append-only; never edit a shipped one.
 - Conventional Commits. Release by pushing a `vX.Y.Z` tag: `.github/workflows/release-image.yml`
   builds and publishes the image for amd64 and arm64 and records its digest in the GitHub release.

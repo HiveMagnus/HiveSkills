@@ -40,6 +40,3 @@ export async function archiveDigest(path: string, handle: FileHandle, stat: Stat
   while (known.size > ARCHIVE_DIGEST_CACHE_ENTRIES) known.delete(known.keys().next().value!);
   return sha256;
 }
-
-/** Forget every remembered digest (tests). */
-export const clearArchiveDigests = (): void => { known.clear(); };
