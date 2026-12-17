@@ -13,7 +13,7 @@ after(() => rmSync(temporary, { recursive: true, force: true }));
 const keyFile = join(temporary, 'publisher.pem');
 const otherKeyFile = join(temporary, 'other.pem');
 const pinned = keygen({ out: keyFile, keyId: 'example-2026' });
-const other = keygen({ out: otherKeyFile, keyId: 'other-2026' });
+keygen({ out: otherKeyFile, keyId: 'other-2026' });
 
 process.env.HIVE_AUTO_MIGRATE = 'true';
 process.env.HIVE_SKILLS_DATA_DIR = temporary;

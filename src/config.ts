@@ -6,7 +6,7 @@ import { parseHiveXuiUrl } from './hivexui-stub.js';
 import { parseTrustedProxies } from './login-throttle.js';
 import { parsePublisherKeys } from '../scripts/archive-utils.mjs';
 import { parseRolloutPolicyEnv } from './rollout-policy.js';
-import { checkExecutorSettings, parseExecutorMode } from './executor-mode.js';
+import { checkExecutorSettings } from './executor-mode.js';
 import { oathweaveAudience } from './identity.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
@@ -102,8 +102,6 @@ export const config = {
   requireEnrolledTarget: parseRequireEnrolledTarget(process.env.HIVE_SKILLS_REQUIRE_ENROLLED_TARGET),
   /** Opt-in canary promotion and rollback (src/rollout.ts). */
   rollout: parseRolloutPolicyEnv(process.env),
-  /** Only Magnus can lease work, and only when pull is configured. */
-  executorMode: parseExecutorMode(process.env.HIVE_SKILLS_EXECUTOR_MODE),
 } as const;
 
 export const requireProductionSecrets = (): void => {
