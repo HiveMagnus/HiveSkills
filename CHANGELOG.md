@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- The Compose example now defaults to the published image `ghcr.io/hivemagnus/hiveskills:1.15.0`
+  instead of a retired image name from 1.2.0.
+
 ## [1.15.0] - 2026-12-12
 
 - Magnus now pulls approved deployments on linked servers. Standalone installations

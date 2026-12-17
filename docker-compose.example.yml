@@ -1,6 +1,6 @@
 services:
   skills:
-    image: ${HIVE_SKILLS_IMAGE:-ghcr.io/cheftaco/hive-skills:1.2.0}
+    image: ${HIVE_SKILLS_IMAGE:-ghcr.io/hivemagnus/hiveskills:1.15.0}
     ports:
       - "127.0.0.1:4030:4030"
     environment:
