@@ -6,11 +6,9 @@ import { createHealth } from '@hivemagnus/hive-common/health';
 import { requestContext, securityHeaders } from '@hivemagnus/hive-common/hono';
 import { parseFeedQuery } from '@hivemagnus/hive-common/events';
 import { decodePosition, feedSince, hiveEventPage, type FeedPosition } from './hive-events.js';
-import { maintenanceActive } from './release/runtime.js';
-import { metadata } from './release/runtime.js';
+import { home as upgradeHome, maintenanceActive, metadata, updateStatus } from './release/runtime.js';
 import { packageRoot as releasePackageRoot } from './paths.js';
 import { SERVICE_CAPABILITIES } from './capabilities.js';
-import { home as upgradeHome, updateStatus } from './release/runtime.js';
 import { bodyLimit } from 'hono/body-limit';
 import { open, stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
@@ -20,13 +18,13 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { config } from './config.js';
 import { persistArchive, assertSkillId, removeArchive } from './archive.js';
 import { createAdminAuthenticator, createSession, readAuth, removeSession, sessionCookie, validUsername } from './auth.js';
-import { store, deploymentJournal, ReleaseRefusedError, RevocationSequenceError } from './db.js';
+import { store, deploymentJournal, ReleaseRefusedError, RevocationSequenceError, type StoredRevocations } from './db.js';
 import { DEPLOYMENT_EXECUTE_PERMISSION, PULL_REGISTRY_ID_PATTERN, executorMode, pullLeaseMs, pullRegistryId } from './executor-mode.js';
 import { type Publication } from './deployment-journal.js';
 import { z } from 'zod';
 import { hiveXuiStubResponse } from './hivexui-stub.js';
 import { HiveError, errorJson, onError, rateLimited } from './errors.js';
-import type { AuthContext, Release, TargetBinding } from './types.js';
+import type { AuthContext, Release, Skill, TargetBinding } from './types.js';
 import { compareVersions, parseVersion } from './compatibility.js';
 import { archiveDigest } from './archive-digest.js';
 import { keyRevocation, rawPublicKey, releaseRevocation, verifyReleaseSignature, verifyRevocationList, type RevocationList } from '../scripts/archive-utils.mjs';
@@ -34,7 +32,7 @@ import type { ReleaseSignature } from './types.js';
 import { LoginThrottle, clientAddress, sourceKey } from './login-throttle.js';
 import { applyRolloutPolicy, healthySince } from './rollout.js';
 import { getConnInfo } from '@hono/node-server/conninfo';
-import { Release as BrowserRelease, PinnedRelease, CreateSkill, UpdateSkill, UploadRelease, UploadArchiveQuery, SetReleaseAdvisory, SetReleaseSignature, UpdateTarget, PromoteRelease, EnrollTarget, TargetQuery, ReceiptQuery, PublishRevocations, SignedRevocationList, RevocationsPublished, TransparencyHead, TransparencyEntries, TransparencyEntriesQuery, SignatureOverview, ReceiptRevocation } from './browser-contracts.js';
+import { Release as BrowserRelease, PinnedRelease, CreateSkill, UpdateSkill, UploadRelease, UploadArchiveQuery, SetReleaseAdvisory, SetReleaseSignature, UpdateTarget, PromoteRelease, EnrollTarget, TargetQuery, ReceiptQuery, PublishRevocations, SignedRevocationList, RevocationsPublished, TransparencyHead, TransparencyEntries, TransparencyEntriesQuery, SignatureOverview, ReceiptRevocation, DeploymentApproval } from './browser-contracts.js';
 
 type Variables = { auth: AuthContext };
 type JsonObject = Record<string, unknown>;
@@ -120,6 +118,9 @@ const requireAuth = (admin = false): MiddlewareHandler<{ Variables: Variables }>
   await next();
 };
 
+/** The administrator check, built once for the reader checks that fall back to it per request. */
+const requireAdmin = requireAuth(true);
+
 // Audit export readers: Oathweave service tokens with hiveskills:audit:read, or registry administrators.
 const requireAuditReader: MiddlewareHandler<{ Variables: Variables }> = async (c, next): Promise<void | Response> => {
   const authorization = c.req.header('authorization');
@@ -127,14 +128,14 @@ const requireAuditReader: MiddlewareHandler<{ Variables: Variables }> = async (c
     let service;
     try { service = await verifyIdentity.verifyService(authorization.slice(7)); } catch (error) {
       // A validly signed user token takes the administrator path below, which verifies it again.
-      if (error instanceof OathweaveError && error.reason === 'wrong_principal_kind') return requireAuth(true)(c, next);
+      if (error instanceof OathweaveError && error.reason === 'wrong_principal_kind') return requireAdmin(c, next);
       throw new HTTPException(401, { message: 'Invalid identity token' });
     }
     if (!service.permissions.includes(AUDIT_READ_PERMISSION)) throw new HTTPException(403, { message: 'Permission required' });
     c.set('auth', { username: `service:${service.subject}`, isAdmin: false });
     await next(); return;
   }
-  return requireAuth(true)(c, next);
+  return requireAdmin(c, next);
 };
 
 // A body that is not JSON is the caller's error, not a server fault.
@@ -154,6 +155,21 @@ const archiveUrl = (skillSlug: string, release: Release, channel: string): strin
   const base = `${config.publicUrl}/v1/skills/${skillSlug}/releases/${release.version}/archive`;
   return channel === 'stable' ? base : `${base}?channel=${channel}`;
 };
+
+/**
+ * Manifest entries as agents receive them. A deployment preview publishes the same entries, and the
+ * Hermes bridge compares an approved publication with its agent manifest byte for byte, so both use
+ * this one shape and key order.
+ */
+const manifestSkills = (entries: ReadonlyArray<Skill & { release: Release }>, channel: string): Publication['skills'] =>
+  entries.map(({ slug, name, release }) => ({
+    slug,
+    name,
+    version: release.version,
+    sha256: release.sha256,
+    compatibility: { minHermesVersion: release.minHermesVersion ?? null, maxHermesVersion: release.maxHermesVersion ?? null },
+    archiveUrl: archiveUrl(slug, release, channel),
+  }));
 
 // Echo or assign x-request-id (and W3C trace context) on every response, maintenance included.
 app.use('*', requestContext());
@@ -288,14 +304,7 @@ app.get('/v1/agent/manifest', (c) => {
     channel,
     hermesVersion: hermesVersion ?? null,
     generatedAt: new Date().toISOString(),
-    skills: entries.map(({ release, ...skill }) => ({
-      slug: skill.slug,
-      name: skill.name,
-      version: release.version,
-      sha256: release.sha256,
-      compatibility: { minHermesVersion: release.minHermesVersion ?? null, maxHermesVersion: release.maxHermesVersion ?? null },
-      archiveUrl: archiveUrl(skill.slug, release, channel),
-    })),
+    skills: manifestSkills(entries, channel),
   });
 });
 
@@ -355,7 +364,7 @@ const requirePinnedReader = async (c: Context<{ Variables: Variables }>, skillSl
     if (policy.skills && !policy.skills.includes(skillSlug)) throw new HTTPException(403, { message: 'This target is not assigned the skill' });
     return;
   }
-  await requireAuth(true)(c, async () => {});
+  await requireAdmin(c, async () => {});
 };
 
 // A release of an enabled skill by exact version, or 404. Releases are immutable: disabling or deleting
@@ -781,14 +790,7 @@ app.post('/admin/deployments/:target', requireAuth(true), (c) => {
   const manifest: Publication = {
     schemaVersion: 1,
     channel: policy.channel,
-    skills: store.activeManifest(policy.channel, policy.skills, undefined, false).map(({ release, ...skill }) => ({
-      slug: skill.slug,
-      name: skill.name,
-      version: release.version,
-      sha256: release.sha256,
-      compatibility: { minHermesVersion: release.minHermesVersion ?? null, maxHermesVersion: release.maxHermesVersion ?? null },
-      archiveUrl: archiveUrl(skill.slug, release, policy.channel),
-    })),
+    skills: manifestSkills(store.activeManifest(policy.channel, policy.skills, undefined, false), policy.channel),
   };
   const job = deploymentJournal.preview(target.name, actor, manifest);
   store.audit(actor, 'deployment.prepared', target.name, { id: job.id, publicationSha256: job.publication_sha256 });
@@ -801,12 +803,10 @@ app.get('/admin/deployments/jobs/:id', requireAuth(true), (c) => {
   return c.json(deploymentJournal.get(c.req.param('id')));
 });
 
-const DeploymentApprovalBody = z.object({ publicationSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
-
 // One-use approval of the exact publication the approver previewed (same actor, same digest, before
 // it expires). Magnus leases the approved job.
 app.post('/admin/deployments/jobs/:id/approve', requireAuth(true), async (c) => {
-  const parsed = DeploymentApprovalBody.safeParse(await c.req.json().catch(() => null));
+  const parsed = DeploymentApproval.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) throw new HTTPException(400, { message: 'Exact publication digest is required' });
   if (executorMode() !== 'pull') throw new HTTPException(503, { message: 'Configure Magnus pull delivery before deploying' });
   const id = c.req.param('id');
@@ -914,15 +914,19 @@ const requireTrustReader: MiddlewareHandler<{ Variables: Variables }> = async (c
     if (!store.authenticateTarget(target, bearer(c.req.header('authorization')))) throw new HTTPException(401, { message: 'Target enrollment required' });
     await next(); return;
   }
-  await requireAuth(true)(c, next);
+  await requireAdmin(c, next);
 };
+
+/** A stored revocation list as served: exactly as the revocation authority signed it. */
+const signedRevocationList = (stored: StoredRevocations) =>
+  SignedRevocationList.parse({ sequence: stored.sequence, payload: stored.payload, payloadSha256: stored.payloadSha256, signature: stored.signature, publishedAt: stored.publishedAt });
 
 // The current signed revocation list, exactly as the revocation authority signed it.
 app.get('/v1/revocations', requireTrustReader, (c) => {
   const stored = store.storedRevocations();
   if (!stored) throw new HiveError('revocations_unpublished', 'No revocation list has been published', { status: 404 });
   c.header('Cache-Control', 'no-store');
-  return c.json(SignedRevocationList.parse({ sequence: stored.sequence, payload: stored.payload, payloadSha256: stored.payloadSha256, signature: stored.signature, publishedAt: stored.publishedAt }));
+  return c.json(signedRevocationList(stored));
 });
 
 // Any stored revocation list by sequence, exactly as signed: the transparency log records each list's
@@ -933,7 +937,7 @@ app.get('/v1/revocations/:sequence', requireTrustReader, (c) => {
   const stored = store.storedRevocationList(sequence);
   if (!stored) throw new HTTPException(404, { message: 'No revocation list has this sequence' });
   c.header('Cache-Control', 'no-store');
-  return c.json(SignedRevocationList.parse({ sequence: stored.sequence, payload: stored.payload, payloadSha256: stored.payloadSha256, signature: stored.signature, publishedAt: stored.publishedAt }));
+  return c.json(signedRevocationList(stored));
 });
 
 // Publish a revocation list signed by a pinned revocation key (HIVE_SKILLS_REVOCATION_KEYS). Its

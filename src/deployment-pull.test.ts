@@ -2,7 +2,8 @@
 // with an Oathweave service token for this registry's audience. This registry is configured with a
 // per-server audience (OATHWEAVE_AUDIENCE) to show that only that audience is accepted.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
@@ -39,7 +40,7 @@ globalThis.fetch = async (input, init) => {
 
 await (await import('./upgrade.js')).skillsMigration([], true);
 const app = (await import('./app.js')).default;
-const { deploymentJournal } = await import('./db.js');
+const { deploymentJournal, store } = await import('./db.js');
 
 after(() => {
   globalThis.fetch = originalFetch;
@@ -170,6 +171,30 @@ test('pull mode: Magnus reports target readiness and operators read it', async (
   assert.equal(read.status, 200);
   assert.deepEqual({ ...read.body, receivedAt: undefined }, { ...posture, receivedAt: undefined });
   assert.equal((await call('/admin/targets/agent-1/posture', { headers: magnus })).status, 401, 'Magnus cannot use the operator read');
+});
+
+test('a deployment preview publishes exactly what the agent manifest serves the target', async () => {
+  const bytes = Buffer.from('synthetic publication archive');
+  const archivePath = join(temporary, 'publication-example-1.0.0.tgz');
+  writeFileSync(archivePath, bytes);
+  store.createSkill({ slug: 'publication-example', name: 'Publication example', description: 'Synthetic fixture', homepage: null, enabled: true });
+  store.addRelease({ skillSlug: 'publication-example', version: '1.0.0', sha256: createHash('sha256').update(bytes).digest('hex'), archivePath, notes: null, createdAt: new Date().toISOString() });
+  store.promoteRelease('publication-example', '1.0.0', 'canary');
+  const enroll = await call('/admin/targets/agent-1/enroll', { method: 'POST', headers: admin, body: { channel: 'canary' } });
+  assert.equal(enroll.status, 201);
+  const manifest = await call('/v1/agent/manifest?target=agent-1', { headers: { authorization: `Bearer ${enroll.body!.token}` } });
+  assert.equal(manifest.status, 200);
+  const preview = await call('/admin/deployments/agent-1', { method: 'POST', headers: admin });
+  assert.equal(preview.status, 201, JSON.stringify(preview.body));
+  // The Hermes bridge refuses an approved publication unless this comparison holds exactly.
+  const publication = (value: Record<string, any>) => JSON.stringify({ schemaVersion: value.schemaVersion, channel: value.channel ?? 'stable', skills: value.skills });
+  const published = JSON.parse(String(preview.body!.manifest_json)) as Record<string, any>;
+  assert.equal(publication(published), publication(manifest.body!));
+  assert.deepEqual(published.skills, [{
+    slug: 'publication-example', name: 'Publication example', version: '1.0.0', sha256: createHash('sha256').update(bytes).digest('hex'),
+    compatibility: { minHermesVersion: null, maxHermesVersion: null },
+    archiveUrl: 'https://registry.test:4030/v1/skills/publication-example/releases/1.0.0/archive?channel=canary',
+  }]);
 });
 
 test('pull mode: a target disabled after approval is not offered and its job fails as in push mode', async () => {
