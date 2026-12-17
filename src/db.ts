@@ -323,8 +323,9 @@ export const store = {
       const key = `${row.skill_slug}@${row.version}`;
       channels.set(key, [...(channels.get(key) ?? []), row.channel]);
     }
-    return (db.prepare('SELECT r.skill_slug,r.version,r.sha256,r.created_at,s.key_id,s.signature FROM releases r LEFT JOIN release_signatures s ON s.skill_slug=r.skill_slug AND s.version=r.version ORDER BY r.created_at DESC,r.skill_slug,r.version LIMIT ?').all(limit) as Array<{ skill_slug: string; version: string; sha256: string; created_at: string; key_id: string | null; signature: string | null }>)
-      .map((row) => ({ slug: row.skill_slug, version: row.version, sha256: row.sha256, createdAt: row.created_at, signature: row.key_id && row.signature ? { keyId: row.key_id, value: row.signature } : null, signerPublicKey: row.key_id ? signerPublicKey(row.skill_slug, row.version) : undefined, channels: channels.get(`${row.skill_slug}@${row.version}`) ?? [] }));
+    // The recorded signer comes with each row (as `signerPublicKey` reads it), not one query per release.
+    return (db.prepare('SELECT r.skill_slug,r.version,r.sha256,r.created_at,s.key_id,s.signature,k.public_key FROM releases r LEFT JOIN release_signatures s ON s.skill_slug=r.skill_slug AND s.version=r.version LEFT JOIN release_signature_keys k ON k.skill_slug=r.skill_slug AND k.version=r.version ORDER BY r.created_at DESC,r.skill_slug,r.version LIMIT ?').all(limit) as Array<{ skill_slug: string; version: string; sha256: string; created_at: string; key_id: string | null; signature: string | null; public_key: string | null }>)
+      .map((row) => ({ slug: row.skill_slug, version: row.version, sha256: row.sha256, createdAt: row.created_at, signature: row.key_id && row.signature ? { keyId: row.key_id, value: row.signature } : null, signerPublicKey: row.key_id ? row.public_key ?? pinnedPublicKey(row.key_id) : undefined, channels: channels.get(`${row.skill_slug}@${row.version}`) ?? [] }));
   },
   releaseCount: (): number => (db.prepare('SELECT COUNT(*) AS count FROM releases').get() as { count: number }).count,
   releaseAdvisory: (slug: string, version: string): ReleaseAdvisory | null => {

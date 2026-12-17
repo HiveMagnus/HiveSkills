@@ -79,6 +79,14 @@ test('release metadata reports any immutable version with its digest, size, comp
   assert.equal((await metadata('not-a-version', '', admin)).status, 404);
 });
 
+test('release metadata reports a missing archive as size null', async () => {
+  store.createSkill({ slug: 'missing-example', name: 'Missing example', description: 'Synthetic fixture', homepage: null, enabled: true });
+  rmSync(release('missing-example', '1.0.0'));
+  const response = await app.request('https://skills.example.com/v1/skills/missing-example/releases/1.0.0', { headers: admin });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json() as { size: number | null }).size, null);
+});
+
 test('release metadata requires a pinned-release reader', async () => {
   assert.equal((await metadata('1.1.0')).status, 401);
   assert.equal((await metadata('1.0.0', '', member)).status, 403);

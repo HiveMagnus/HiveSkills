@@ -12,8 +12,7 @@ import { packageRoot as releasePackageRoot } from './paths.js';
 import { SERVICE_CAPABILITIES } from './capabilities.js';
 import { home as upgradeHome, updateStatus } from './release/runtime.js';
 import { bodyLimit } from 'hono/body-limit';
-import { existsSync, statSync } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
@@ -407,7 +406,7 @@ app.get('/v1/skills/:slug/releases/:version', async (c) => {
     slug: release.skillSlug,
     version: release.version,
     sha256: release.sha256,
-    size: existsSync(release.archivePath) ? statSync(release.archivePath).size : null,
+    size: await stat(release.archivePath).then((file) => file.size, () => null),
     notes: release.notes,
     compatibility: { minHermesVersion: release.minHermesVersion ?? null, maxHermesVersion: release.maxHermesVersion ?? null },
     channels: store.releaseChannels(release.skillSlug, release.version),
@@ -695,10 +694,11 @@ app.put('/admin/channels/:channel/:slug', requireAuth(true), async (c) => {
   const body = browserInput(PromoteRelease, await requestJson(c));
   const version = text(body.version, 'version', 64);
   const skill = c.req.param('slug');
-  if (!store.getRelease(skill, version)) throw new HTTPException(404, { message: 'Release not found' });
+  const release = store.getRelease(skill, version);
+  if (!release) throw new HTTPException(404, { message: 'Release not found' });
   if (store.releaseAdvisory(skill, version)?.level === 'yanked') throw new HTTPException(409, { message: 'A yanked release cannot be promoted' });
   const revocations = store.revocations();
-  if (releaseRevocation(revocations, { slug: skill, version, sha256: store.getRelease(skill, version)!.sha256 })) throw new HTTPException(409, { message: 'A revoked release cannot be promoted' });
+  if (releaseRevocation(revocations, { slug: skill, version, sha256: release.sha256 })) throw new HTTPException(409, { message: 'A revoked release cannot be promoted' });
   // By the signer's recorded public key, so also after a revoked key was unpinned.
   if (keyRevocation(revocations, store.releaseSignerKey(skill, version))) throw new HTTPException(409, { message: 'A release signed by a revoked publisher key cannot be promoted; sign it with a valid key first' });
   store.promoteRelease(skill, version, channel);
