@@ -84,8 +84,9 @@ default, `./data`, is not writable inside the image. The image entry point is th
 commands follow the image name. The image does not include PAM (`pamtester`), so the OS-account
 sign-in described below is not available in a container; the public catalog, manifest and
 archive APIs work without it, and suite installations use Oathweave instead.
-[`docker-compose.example.yml`](docker-compose.example.yml) is the Compose example from the
-legacy 1.x line and defaults to the `ghcr.io/cheftaco/hive-skills` image.
+[`docker-compose.example.yml`](docker-compose.example.yml) uses the published
+`ghcr.io/hivemagnus/hiveskills` image by default. Set `HIVE_SKILLS_IMAGE` to override
+the image and `HIVE_SKILLS_TLS_DIRECTORY` to the directory holding the certificate and key.
 
 ## CLI and configuration
 
