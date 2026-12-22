@@ -2,14 +2,18 @@
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-22
+
 ### Changed
 
 - The server bundles only product migration helpers and the legacy upgrade client. Existing
   managed installations still delegate upgrade and rollback to their pinned launcher. The local
   helpers share HiveCommon's lock, backup gate and storage marker behavior.
 
-- The Compose example now defaults to the published image `ghcr.io/hivemagnus/hiveskills:1.15.0`
+- The Compose example now defaults to `ghcr.io/hivemagnus/hiveskills:1.15.1`
   instead of a retired image name from 1.2.0.
+- The registry now uses the shared SQLite version check and transaction helper.
+  The container uses the patched Hive Node.js runtime.
 
 ## [1.15.0] - 2026-12-12
 
