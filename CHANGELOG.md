@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The server bundles only product migration helpers and the legacy upgrade client. Existing
+  managed installations still delegate upgrade and rollback to their pinned launcher. The local
+  helpers share HiveCommon's lock, backup gate and storage marker behavior.
+
 - The Compose example now defaults to the published image `ghcr.io/hivemagnus/hiveskills:1.15.0`
   instead of a retired image name from 1.2.0.
 
