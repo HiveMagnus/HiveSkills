@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.15.2] - 2026-12-31
+
+### Security
+
+- Update Hono to 4.13.28 to include the adapter host validation fix. No storage or configuration migration is required.
+
 ## [1.15.1] - 2026-12-22
 
 ### Changed

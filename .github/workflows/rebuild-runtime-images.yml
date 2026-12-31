@@ -24,4 +24,4 @@ jobs:
     with:
       node-version: '26.15.1'
       images: >-
-        [{"name":"hiveskills","version":"1.15.1","file":"Dockerfile"}]
+        [{"name":"hiveskills","version":"1.15.2","file":"Dockerfile"}]
